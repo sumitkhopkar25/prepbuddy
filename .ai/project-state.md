@@ -279,8 +279,11 @@ The existing `.ai/next-step.md` is preserved pending explicit user authorization
 decisions. `tools/project_advisor.py` checks required files and provides a `next` command that
 collects repository context and requests an implementation and testing plan from OpenAI,
 saving the detailed plan to `.ai/next-step.md` and a short What, Why, and How to
-`.ai/next-step-summary.md` from the same response. Offline tests cover context collection,
-the summary format, and preservation of both previous files on request failure.
+`.ai/next-step-summary.md` from the same response. The advisor uses the accepted MVP order
+to plan a complete capability or workflow and bundles the remaining endpoints, pages,
+dependencies, and validation for that outcome. Offline tests cover context collection,
+the milestone instructions, the summary format, and preservation of both previous files
+on request failure.
 See `docs/project-advisor.md` for configuration.
 
 Advisor configuration (2026-09-14): `python-dotenv` reads the root `.env`;

@@ -2,12 +2,12 @@
 
 ## What
 
-Let signed-in users submit the text of their CV.
+Add a secure endpoint for candidates to check the processing status of a submitted CV.
 
 ## Why
 
-PrepBuddy needs a CV to build a candidate profile and suggest what to prepare.
+Candidates currently receive a submission receipt but cannot use it to check their CV's stored status.
 
 ## How
 
-Add an API route that checks the text, rejects duplicates, and saves the CV to the user's candidate record for later processing.
+Look up the requested CV under the signed-in user's account and return only its identifier, type, and processing status.

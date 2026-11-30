@@ -1,6 +1,14 @@
 # Project advisor
 
-Generate a short summary of the next implementation milestone alongside a detailed testing plan.
+Generate an implementation and testing plan for the next milestone, with a short summary.
+
+The advisor uses the accepted MVP implementation order and current code to find the next
+unfinished capability or workflow. It groups the remaining endpoints, complete pages, and
+supporting services or infrastructure needed for that outcome into one milestone. For example,
+a CV intake and text extraction milestone can cover file upload, background extraction,
+status retrieval, and retry together. The plan orders the work by dependency and explains
+any deferrals. A narrow milestone is appropriate when it finishes the documented capability
+or a specific blocker prevents broader progress.
 
 Install dependencies with `python -m pip install -e '.[dev]'`, then fill in the
 project-root `.env` file (ignored by Git):
@@ -28,12 +36,12 @@ No implementation commands, tests, or migrations are executed by the advisor.
 The detailed plan contains these sections.
 
 1. Current project state, with evidence and uncertainties
-2. One next milestone
+2. One next milestone with the full set of deliverables for the chosen outcome
 3. Reasoning for its priority
 4. Ordered tasks, including test commands, prerequisites, and expected results
 5. Relevant existing and proposed files
 6. Instructions ready to hand to a coding agent
-7. Definition of done with observable acceptance criteria
+7. Definition of done with observable acceptance criteria for the integrated workflow
 
 ## Inspect context without an API call
 
