@@ -29,10 +29,16 @@ def repo(tmp_path):
 def plan():
     return {
         **{name: f"Details for {name}" for name in advisor.SECTIONS},
+        "Next milestone": (
+            "Complete CV intake and background text extraction.\n\n"
+            "- `POST /candidates/me/cv/upload` submits a CV file.\n"
+            "- `GET /candidates/me/cv/{document_id}` retrieves processing status.\n"
+            "- `POST /candidates/me/cv/{document_id}/retry` retries failed extraction."
+        ),
         "summary": {
-            "What": "Let signed-in users submit pasted CV text.",
-            "Why": "The CV helps PrepBuddy build a candidate profile.",
-            "How": "Add an API route to check the text and save each CV once.",
+            "What": "Let signed-in users upload or paste a CV and follow its processing.",
+            "Why": "Extracted CV text gives PrepBuddy the material for a candidate profile.",
+            "How": "Store the CV, extract its text in the background, and support status and retry.",
         },
     }
 
@@ -85,6 +91,12 @@ def test_next_writes_plan_and_summary_with_one_request(repo, monkeypatch, capsys
         assert schema["required"] == [*advisor.SECTIONS, "summary"]
         assert schema["properties"]["summary"]["required"] == ["What", "Why", "How"]
         assert "app.py" in payload["input"]
+        instructions = " ".join(payload["instructions"].split())
+        assert "MVP implementation order in docs/architecture.md" in instructions
+        assert "Plan the full remaining scope for the chosen outcome" in instructions
+        assert "group all missing endpoints" in instructions
+        assert "each complete page or flow" in instructions
+        assert "implement and validate the whole milestone" in instructions
         assert timeout == 120
         return response(plan)
 
@@ -92,13 +104,15 @@ def test_next_writes_plan_and_summary_with_one_request(repo, monkeypatch, capsys
     assert advisor.main(["next", "--model", "test-model"]) == 0
     assert len(requests) == 1
     text = (repo / ".ai/next-step.md").read_text()
+    assert text.startswith("# Next implementation milestone\n")
     for index, name in enumerate(advisor.SECTIONS, 1):
         assert f"## {index}. {name}" in text
+    assert plan["Next milestone"] in text
     assert (repo / ".ai/next-step-summary.md").read_text() == (
         "# Next step summary\n\n"
-        "## What\n\nLet signed-in users submit pasted CV text.\n\n"
-        "## Why\n\nThe CV helps PrepBuddy build a candidate profile.\n\n"
-        "## How\n\nAdd an API route to check the text and save each CV once.\n"
+        "## What\n\nLet signed-in users upload or paste a CV and follow its processing.\n\n"
+        "## Why\n\nExtracted CV text gives PrepBuddy the material for a candidate profile.\n\n"
+        "## How\n\nStore the CV, extract its text in the background, and support status and retry.\n"
     )
     assert "Saved " + str(repo / ".ai/next-step-summary.md") in capsys.readouterr().out
     assert (repo / "app.py").read_text() == "# Current implementation"
