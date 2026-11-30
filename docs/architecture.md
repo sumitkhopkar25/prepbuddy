@@ -1,7 +1,7 @@
 # PrepBuddy architecture reference
 
 **Status:** Accepted for MVP  
-**Last updated:** 29 October 2026
+**Last updated:** 30 November 2026
 
 This document records the agreed technical design for PrepBuddy. It is the main reference for
 implementation decisions. Product behavior and examples remain in the project README, while
@@ -111,12 +111,18 @@ candidate response with HTTP 200 or a generic HTTP 404 when no owned row exists.
 It uses the same lazy dedicated-session and detached-response boundary, with generic
 HTTP 503 errors for unexpected persistence/configuration failures. Retrieval includes
 retained soft-deleted rows as stored; deletion/restoration behavior remains planned.
-Candidate listing and authorization queries for other existing resources remain planned.
+Candidate listing and authorization queries for profile and job resources remain planned.
 
 ### Ingestion
 
 Accepts CVs and job descriptions, stores original documents, extracts text, detects duplicates,
 and coordinates processing jobs.
+
+`POST /candidates/me/cv` implements pasted CV intake. It uses the authenticated user's
+candidate lookup and stores normalized text as a `PENDING` source document. The database
+enforces content uniqueness per candidate and document type. The current intake records
+evidence for later processing. File upload, object storage, and asynchronous extraction
+remain planned. See the [API contract](../README.md#backend-api).
 
 ### Profiles
 

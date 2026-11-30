@@ -124,9 +124,10 @@ Pass pytest arguments to select tests, for example:
 
 `tests/test_api_postgresql.py` starts a real loopback Uvicorn server and exercises
 HTTP authentication, persistent local-user resolution, missing candidate state,
-candidate creation and retrieval, duplicate rejection, input validation, and
-two-user ownership isolation. It verifies committed data through independent
-PostgreSQL sessions and removes only its generated users/candidates afterward.
+candidate creation and retrieval, pasted CV intake, duplicate rejection under
+concurrent requests, input validation, and two-user ownership isolation. It verifies
+committed data through independent PostgreSQL sessions and removes its generated
+test users, candidates, and CV documents afterward.
 JWT signatures and claims use the production validator with generated RSA keys;
 only the Auth0 signing-key HTTP transport is replaced. This checks the implemented
 backend flow, not a real Auth0 browser login or a frontend (which is still planned).

@@ -1,5 +1,15 @@
 # Architectural decisions
 
+## Pasted CV content identity — 2026-11-30
+
+Normalize CRLF and CR to LF and trim surrounding whitespace before storing
+pasted text or hashing it as UTF-8 with SHA-256. Identical canonical text is
+unique per candidate and document type. PostgreSQL enforces this through the
+existing `uq_source_documents_candidate_id` constraint on `source_documents`,
+including concurrent submissions. The API maps violations of that constraint
+to HTTP 409 after rollback. See the [API contract](../README.md#backend-api)
+and the [ingestion boundary](../docs/architecture.md#ingestion).
+
 ## Isolated PostgreSQL API validation — 2026-10-29
 
 Run local database validation with a uniquely named disposable PostgreSQL +

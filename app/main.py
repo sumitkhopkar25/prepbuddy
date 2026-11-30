@@ -3,12 +3,14 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 
 from app.candidates.dependencies import create_owned_candidate, get_owned_candidate
 from app.candidates.schemas import CandidateCreate, CandidateResponse
 from app.identity.dependencies import get_current_user
 from app.identity.service import LocalUser
+from app.ingestion.dependencies import CVSubmissionRoute, submit_owned_cv
+from app.ingestion.schemas import CVReceipt, CVSubmission
 
 
 def create_app() -> FastAPI:
@@ -41,6 +43,17 @@ def create_app() -> FastAPI:
         """Return the authenticated user's candidate baseline."""
         return get_owned_candidate(UUID(user.id))
 
+    cv_routes = APIRouter(route_class=CVSubmissionRoute)
+
+    @cv_routes.post("/candidates/me/cv", status_code=202, response_model=CVReceipt)
+    def submit_cv(
+        data: CVSubmission,
+        user: Annotated[LocalUser, Depends(get_current_user)],
+    ) -> CVReceipt:
+        """Store pasted CV evidence for the authenticated user's candidate."""
+        return submit_owned_cv(UUID(user.id), data)
+
+    application.include_router(cv_routes)
     return application
 
 

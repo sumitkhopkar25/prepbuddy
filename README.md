@@ -995,12 +995,40 @@ failures return the existing generic 503. Candidate persistence/configuration
 failures return HTTP 503 with `{"detail": "Candidate service unavailable"}`.
 Retrieval includes the owned row as stored, including retained soft-deleted rows;
 deletion/restoration behavior remains planned. Candidate listing, broader resource
-authorization, CV ingestion, and target-role selection also remain planned.
+authorization, and target-role selection also remain planned.
+
+`POST /candidates/me/cv` stores pasted CV text for the authenticated user's
+candidate. Send the Auth0 access token and a JSON object with a single `text` field.
+
+```json
+{"text": "Example Candidate\nBackend Engineer\nPython and PostgreSQL"}
+```
+
+The text may contain up to 20,000 characters before trimming. PrepBuddy trims
+surrounding whitespace and converts Windows and legacy Mac line endings to LF
+before saving the text and computing its SHA-256 hash. The receipt contains only
+the source-document UUID and processing metadata.
+
+```json
+{"id": "84aa46a8-e79f-4dcf-97cc-e4d4fd187866", "document_type": "CV", "status": "PENDING"}
+```
+
+| Status | Meaning |
+| --- | --- |
+| 202 | PrepBuddy stored the CV. `PENDING` indicates that downstream processing is still to come. |
+| 401 | The access token is missing or invalid. The response includes `WWW-Authenticate: Bearer`. |
+| 404 | The user has no candidate. The detail is `Candidate not found`. |
+| 409 | The candidate already has this canonical CV text. The detail is `CV already submitted`. |
+| 422 | The body is malformed, contains extra fields, or supplies blank, oversized, or invalid text. The response omits submitted content. |
+| 503 | The identity service or CV ingestion service is unavailable. The response contains a generic error. |
+
+File uploads, extraction, profile generation, and processing jobs remain planned.
 
 Run the identity and health tests with
 `python -m pytest -q tests/test_identity.py tests/test_health.py`.
 Run candidate creation and retrieval tests with
 `python -m pytest -q tests/test_candidates.py tests/test_candidate_retrieval.py`.
+Run the pasted CV intake tests with `python -m pytest -q tests/test_cv_ingestion.py`.
 PostgreSQL service tests are opt-in through `PREPBUDDY_TEST_DATABASE_URL`, pointing
 to an isolated database with all migrations applied; default tests use mocks and
 in-memory SQLite ownership checks.
