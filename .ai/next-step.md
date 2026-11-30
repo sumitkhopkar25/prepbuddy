@@ -1,164 +1,148 @@
 # Next implementation step
 
-Status: Completed 2026-10-29. Authenticated current-candidate retrieval is implemented.
-Validation: 127 tests passed; 8 opt-in PostgreSQL tests skipped. See
-[project state](project-state.md#current-candidate-retrieval-validation--2026-10-29)
-for commands and limits. The original implementation brief is preserved below.
-
-Generated: 2026-10-26T18:25:01+00:00 | Model: gpt-5.6-terra
+Generated: 2026-10-29T18:27:10+00:00 | Model: gpt-5.6-terra
 
 ## 1. Current project state
 
 ## Implemented
 
-- FastAPI exposes database-independent `GET /health`, authenticated `GET /me`, and authenticated `POST /candidates` in `app/main.py`.
-- Auth0 token validation and local-user resolution are implemented under `app/identity/`; `get_current_user` supplies the authenticated local ownership ID.
-- `POST /candidates` already creates one candidate for that user, validates baseline fields, materializes a detached `CandidateResponse`, maps the exact ownership conflict to HTTP 409, and sanitizes other persistence failures as HTTP 503 (`app/candidates/dependencies.py`, `app/candidates/service.py`).
-- The schema enforces one retained candidate per user through `candidates.user_id` and `uq_candidates_user_id` (`app/db/models.py`, `alembic/versions/20261024_0002_one_candidate_per_user.py`).
-- Candidate retrieval/listing and authorization queries for existing resources are explicitly still planned in `.ai/project-state.md` and `docs/architecture.md`.
+- FastAPI provides database-independent `GET /health`, Auth0-backed identity resolution via `GET /me`, authenticated candidate creation via `POST /candidates`, and owner-scoped candidate retrieval via `GET /candidates/me` (`app/main.py`).
+- Candidate ownership is enforced as zero-or-one candidate per user by `Candidate.user_id` and `uq_candidates_user_id` (`app/db/models.py`, `alembic/versions/20261024_0002_one_candidate_per_user.py`).
+- The database schema already contains `source_documents`, including `candidate_id`, `document_type`, `content_hash`, `extracted_text`, and a per-candidate/document-type/content-hash uniqueness rule (`app/db/models.py`).
+- Existing project-state notes report historical successful mock, SQLite, and disposable PostgreSQL validation for the current candidate APIs (`.ai/project-state.md`), but no commands have been executed for the proposed milestone in this recommendation.
 
-## Evidence limits and uncertainty
+## Not implemented
 
-This recommendation is based only on supplied repository content. No tests, migrations, API calls, Auth0 login, or live database inspection were performed for this advisory response. The initial migration was omitted from supplied context because of size, so its exact generated SQL was not independently reviewed; current SQLAlchemy models and the later ownership migration provide the available schema evidence.
+- CV ingestion, source-document API endpoints, text extraction, object storage, background work, candidate-profile extraction, target-role selection, and baseline evaluation remain planned (`.ai/project-state.md`, `docs/architecture.md`).
+- The architecture’s next implementation order after identity/candidate ownership is document upload and text extraction (`docs/architecture.md` §15). No queue or object-storage provider dependency is present in `pyproject.toml`.
 
-The repository records prior validation results in `.ai/project-state.md`, but those results are historical evidence, not validation performed now.
+## Uncertainty
+
+- The initial migration source is omitted from supplied context, so its generated database constraint name cannot be confirmed from the migration file. The implementation should derive or verify the SQLAlchemy metadata constraint name in tests rather than assuming a PostgreSQL constraint-name string.
+- Database evidence is schema/migration context only; no live database inspection was performed for this recommendation.
 
 ## 2. Next milestone
 
-## Add authenticated current-candidate retrieval
+## Add authenticated pasted-CV intake
 
-Implement **`GET /candidates/me`** to return the authenticated user's single candidate baseline record.
+Implement one small ingestion boundary: `POST /candidates/me/cv` accepts validated pasted CV text for the authenticated user, persists it as that candidate’s `SourceDocument`, and returns a minimal `202 Accepted` receipt with `PENDING` processing status.
 
-Return the existing `CandidateResponse` with HTTP 200 when a candidate owned by the current authenticated user exists. Return a generic HTTP 404, for example `{"detail": "Candidate not found"}`, when that user has not completed candidate onboarding. Scope the lookup by both candidate ownership and authenticated `user_id`; never accept a candidate ID from the client for this milestone.
-
-This is deliberately one small endpoint, not candidate updates, deletion/restoration semantics, candidate listing, CV ingestion, target roles, or general resource lookup.
+This milestone deliberately does **not** upload files, configure object storage, extract files, call an LLM, or run background jobs. It establishes the owned, deduplicated source-evidence record required before CV processing can be added.
 
 ## 3. Reasoning
 
-`POST /candidates` is complete, but clients cannot currently retrieve the resulting onboarding state. A current-user retrieval endpoint closes that immediate API loop and is the smallest product-facing prerequisite for the next architecture step—CV ingestion and profile work must first locate the authenticated user's candidate ownership root.
+The product workflow is CV-first, and the accepted implementation order places document ingestion immediately after the implemented identity and candidate-ownership work (`README.md`, `docs/architecture.md` §7 and §15). A pasted-text endpoint is the smallest useful and testable entry point because the README explicitly includes “CV Upload / Paste,” while the existing schema already supports a CV source document (`SourceDocument.document_type == CV`, `content_hash`, `extracted_text`, and `status` in `app/db/models.py`).
 
-It is also the lowest-risk place to establish the repository's planned existing-resource authorization pattern: query only by the server-derived `LocalUser.id`, return no cross-user result, and sanitize infrastructure errors. The one-candidate-per-user constraint means a singular current-candidate route is clearer and smaller than adding a collection endpoint. Reuse of `CandidateResponse` also keeps response serialization consistent with creation (`app/candidates/schemas.py`).
+The endpoint should be ownership-scoped through the existing authenticated local user and candidate lookup rather than accepting candidate IDs from clients. It should preserve the architecture’s source-evidence boundary without prematurely introducing S3, Redis, workers, files, or profile extraction. Returning `PENDING` is honest: the text is durably accepted, but the downstream extraction/profile pipeline is not implemented yet.
 
-The proposed behavior should explicitly decide how retained soft-deleted candidates are handled. Because deletion/restoration behavior is documented as planned in `docs/database.md`, the safest small-scope contract is to retrieve the owned row as currently stored rather than introduce a new `deleted_at` filtering policy. If product owners instead require deleted candidates to be hidden, document that as a separate deletion-semantics decision before implementing it.
+Target-role selection is also product-relevant, but the documented sequence puts it after CV/profile processing. Building pasted-CV intake first creates the evidence record that later profile extraction and review will need.
 
 ## 4. Tasks
 
-1. **Confirm the narrow API contract before coding.**
-   - Route: `GET /candidates/me`.
-   - Authentication: reuse `get_current_user`; missing/invalid credentials must preserve the established HTTP 401 Bearer challenge, and identity resolution failures must preserve its existing HTTP 503 behavior.
-   - Success: HTTP 200 using the existing `CandidateResponse` shape: `id`, `user_id`, `name`, `current_role`, and one-decimal-string-or-null `experience_years`.
-   - No candidate: HTTP 404 with exactly a generic non-sensitive detail such as `Candidate not found`.
-   - Persistence/configuration error: HTTP 503 with a generic candidate-service detail, consistent with creation.
-   - Ownership: derive `user_id` only from `LocalUser`; do not add client-selected IDs or an unscoped candidate lookup.
-   - Soft deletion: do not add deletion behavior or alter the current retained-record invariant in this milestone.
+1. **Define the narrow HTTP contract and persistence behavior.**
+   - Add a request schema for `POST /candidates/me/cv` with exactly one `text` field; forbid unknown fields, trim surrounding whitespace, reject blank/whitespace-only input, and set a conservative explicit maximum payload length suitable for pasted text (document the selected limit).
+   - Add a receipt response schema that exposes only safe metadata: source-document UUID, `CV` document type, and `PENDING` status. Do **not** return CV text, its content hash, database errors, or storage details.
+   - Canonicalize text deterministically before hashing and persistence (at minimum normalize CRLF/CR to LF and trim outer whitespace). Compute a SHA-256 hex content hash from the canonical UTF-8 text.
+   - Persist `SourceDocument` with the authenticated user’s existing candidate ID, `DocumentType.CV`, the hash, canonical text in `extracted_text`, and `ProcessingStatus.PENDING`. Leave file-specific fields such as `storage_key`, filename, and MIME type null.
+   - If the authenticated user has no candidate, return the existing generic `404 {"detail":"Candidate not found"}`. A duplicate canonical CV for the same candidate must return generic `409 {"detail":"CV already submitted"}`. Unexpected persistence/configuration failures must return generic `503 {"detail":"CV ingestion service unavailable"}`.
 
-2. **Add a focused retrieval service in the existing candidates module.**
-   - In `app/candidates/service.py`, add a query function taking a caller-owned SQLAlchemy `Session` and authenticated `UUID` user ID.
-   - Query `Candidate` by `Candidate.user_id == user_id` and return the candidate or a dedicated domain exception such as `CandidateNotFound`.
-   - Do not query by an arbitrary candidate ID, and do not make any schema or Alembic migration change.
-   - Preserve the service convention already used by `create_candidate`: service code handles SQLAlchemy transaction cleanup for SQLAlchemy failures; HTTP translation remains outside the service.
+2. **Implement a small `app/ingestion/` module without changing unrelated modules.**
+   - Add service code using caller-owned sessions to: locate the candidate only by server-derived user ID, insert the source document, commit it, roll back on SQLAlchemy failures, and translate only the source-document duplicate constraint path into a domain duplicate exception.
+   - Add dependency/HTTP-boundary code following the established patterns in `app/candidates/dependencies.py`: lazy database imports, dedicated session ownership, detached response materialization before session closure, and sanitized HTTP errors.
+   - Reuse the existing identity dependency in `app/main.py`; the route must not accept `candidate_id`, `user_id`, a caller-provided status, or a caller-provided hash.
+   - Do not add a migration unless implementation reveals that the existing schema cannot represent this contract. The supplied model indicates that it can.
 
-3. **Add a lazy dependency/HTTP translation wrapper.**
-   - In `app/candidates/dependencies.py`, add a retrieval helper that imports `SessionLocal` only when an authenticated request executes, opens a dedicated session, calls the service query, and materializes `CandidateResponse` before session closure.
-   - Translate only the intentional not-found domain exception to HTTP 404.
-   - Sanitize all unexpected persistence/configuration failures to HTTP 503 without exposing exception text, connection strings, candidate data, or SQL details.
-   - Preserve public `/health` import isolation: do not import database settings/session modules at `app.main` import time.
+3. **Add focused tests before or alongside implementation.**
+   - Add API/service tests covering the happy path: an authenticated owner with a candidate receives 202; the stored document is a CV, contains canonicalized text, has a deterministic SHA-256 hash, and is `PENDING`.
+   - Cover ownership isolation: two users with separate candidates can submit identical CV text because the uniqueness scope includes candidate ownership; client query/body attempts to select an owner must be rejected or ignored according to the strict request schema.
+   - Cover failures: no candidate gives 404; missing/invalid authentication remains 401 with `WWW-Authenticate: Bearer`; identity resolution remains 503; blank input, oversized input, and unknown fields give 422; a repeated canonical CV for the same candidate gives 409; session/configuration/query/commit failures roll back where applicable and expose no private text, hash, URL, or database detail.
+   - Include a real-service ownership query test using SQLite where compatible, plus the existing opt-in PostgreSQL HTTP flow to verify committed storage and duplicate behavior against PostgreSQL.
 
-4. **Wire the route without changing existing endpoint behavior.**
-   - In `app/main.py`, add `GET /candidates/me` with `response_model=CandidateResponse` and `get_current_user`.
-   - Convert `user.id` to `UUID` exactly as candidate creation currently does.
-   - Keep `POST /candidates`, `/me`, and `/health` unchanged.
+4. **Update concise implementation documentation and project state.**
+   - Update `README.md` with the new endpoint, accepted body, 202/404/409/422/503 behavior, and the explicit limitation that processing is not yet scheduled or performed.
+   - Update `docs/architecture.md` only if needed to distinguish implemented pasted-text intake from still-planned file upload, object storage, and asynchronous extraction.
+   - Update `.ai/project-state.md` after implementation with exact validation commands actually run and whether disposable PostgreSQL validation was available. Add a focused decision entry only if a durable policy is selected beyond this endpoint (for example, canonicalization or duplicate semantics).
 
-5. **Add focused automated tests in `tests/test_candidates.py` (or a new narrowly named candidate-retrieval test module if that keeps the file clearer).**
-   - Use FastAPI dependency overrides/mocks as existing candidate tests do; tests must not require Auth0 or PostgreSQL by default.
-   - Happy path: an authenticated owner receives HTTP 200, the expected serialized candidate response, and the persistence wrapper receives that authenticated owner UUID.
-   - Empty onboarding state: a service-level `CandidateNotFound` produces exactly HTTP 404 and the generic detail.
-   - Ownership boundary: verify a response is returned only from a lookup invoked with the current user's UUID; add a service-level query test demonstrating that querying user A cannot return user B's candidate.
-   - Authentication failure: unauthenticated requests return the existing HTTP 401 Bearer challenge and candidate persistence is not called.
-   - Failure sanitization: simulated session construction and database/query errors return HTTP 503 with the generic message; private error strings do not appear in response text or captured logs.
-   - Lifecycle: confirm the dedicated session context exits and response serialization works after session closure.
-   - If adding an opt-in PostgreSQL test, require `PREPBUDDY_TEST_DATABASE_URL` pointing at an isolated database migrated with `alembic upgrade head`; create two generated users/candidates inside an outer rollback transaction and verify each lookup returns only its owner's row. The test must skip when that variable is unset.
-
-6. **Update implementation-status documentation and validate.**
-   - Update `README.md` Backend API text with the endpoint, status codes, authentication requirement, and an example call only if the exact behavior is implemented.
-   - Update `.ai/project-state.md` to move current-candidate retrieval from planned to implemented and record actual commands/results only after running them.
-   - Update `.ai/decisions.md` only if an enduring policy decision is made (for example, explicit handling of retained soft-deleted candidates); do not add a decision entry merely for routine endpoint wiring.
-   - Prerequisites for local validation: Python 3.12+, an activated virtual environment, and development dependencies installed:
+5. **Validate the change.**
+   - Prerequisite: use Python 3.12+ and install development dependencies: `python -m pip install -e '.[dev]'`.
+   - Run focused checks:
      ```bash
-     python -m pip install -e '.[dev]'
-     ```
-   - Run focused tests:
-     ```bash
-     python -m pytest -q tests/test_candidates.py tests/test_identity.py tests/test_health.py
-     ```
-     Expected result: all selected non-PostgreSQL tests pass; opt-in PostgreSQL tests, if present and `PREPBUDDY_TEST_DATABASE_URL` is absent, are reported as skipped.
-   - Run the full default suite and static checks:
-     ```bash
-     python -m pytest -q
-     ruff check app tests alembic tools
+     python -m pytest -q tests/test_cv_ingestion.py tests/test_candidates.py tests/test_candidate_retrieval.py tests/test_identity.py tests/test_health.py
+     ruff check app tests
      python tools/project_advisor.py check
      git diff --check
      ```
-     Expected result: test suite passes aside from only explicitly opt-in skips; Ruff, advisor required-file check, and whitespace check exit successfully.
-   - Optional real PostgreSQL validation prerequisites: an isolated PostgreSQL database with pgvector support, valid `DATABASE_URL`, `PREPBUDDY_TEST_DATABASE_URL` set to that isolated database, and migrations applied:
+     Expected result: all selected tests pass; Ruff, advisor required-file checks, and whitespace checks report no failures.
+   - Prerequisite for PostgreSQL validation: Docker Desktop is running and available to the shell (`docker version` shows client and server). Run:
      ```bash
-     alembic upgrade head
-     PREPBUDDY_TEST_DATABASE_URL="$DATABASE_URL" python -m pytest -q tests/test_candidates.py
+     .venv/bin/python tools/test_postgresql.py
      ```
-     Expected result: the opt-in ownership/retrieval persistence cases run and pass without retaining generated test data because the outer transaction rolls back.
+     Expected result: the disposable pgvector database applies migrations, the full suite includes the new PostgreSQL/API path, and the runner cleans up its container/network. If Docker is unavailable, do not substitute a development database; report PostgreSQL validation as unverified.
+   - Manual happy-path check, only with a migrated local database and valid Auth0 user token:
+     ```bash
+     curl -i -X POST http://127.0.0.1:8000/candidates/me/cv \
+       -H 'Authorization: Bearer YOUR_ACCESS_TOKEN' \
+       -H 'Content-Type: application/json' \
+       --data '{"text":"Jane Doe\nBackend Engineer\nPython, PostgreSQL"}'
+     ```
+     Expected result: HTTP 202 and a receipt containing a document UUID, `CV`, and `PENDING`; repeating the same canonical text for that user returns HTTP 409. Do not place real CV content in committed fixtures or logs.
 
 ## 5. Relevant files
 
 ## Existing files to modify
 
-- `app/main.py` — add the authenticated `GET /candidates/me` route while preserving existing health, identity, and creation routes.
-- `app/candidates/__init__.py` — add a narrowly scoped `CandidateNotFound` domain exception if used.
-- `app/candidates/service.py` — add the user-scoped candidate query using the caller-owned session.
-- `app/candidates/dependencies.py` — add lazy session handling, detached response materialization, and 404/503 translation for retrieval.
-- `tests/test_candidates.py` — extend existing candidate endpoint/service boundary tests, or split only retrieval-specific tests into a focused test file.
-- `README.md` — document the endpoint only after implementation.
-- `.ai/project-state.md` — record the delivered capability and actual validation evidence.
-- `.ai/decisions.md` — modify only if soft-delete retrieval semantics require an explicit persistent decision.
+- `app/main.py` — register the authenticated `POST /candidates/me/cv` route using the existing `get_current_user` dependency.
+- `app/db/models.py` — reuse `SourceDocument`, `DocumentType`, and `ProcessingStatus`; modify only if a concrete implementation defect is discovered.
+- `app/candidates/service.py` or a small shared candidate lookup helper — reuse/refactor carefully if needed for server-derived owner-to-candidate lookup; preserve current candidate API behavior.
+- `app/candidates/dependencies.py` — preserve its retrieval/creation behavior; only share code if doing so remains clear and fully covered.
+- `README.md` — document the implemented CV intake contract and the absence of processing.
+- `.ai/project-state.md` — record the completed milestone and actual validation status.
+- `.ai/decisions.md` — update only if a new durable ingestion decision is made.
+- `tests/test_api_postgresql.py` — extend the real HTTP/PostgreSQL flow with CV intake if this remains the repository’s integration-test location.
 
-## Existing files to consult, not expected to change
+## Existing files to consult, not necessarily modify
 
-- `app/candidates/schemas.py` — reuse `CandidateResponse`; do not duplicate the schema.
-- `app/identity/dependencies.py` and `app/identity/service.py` — preserve authentication and local-user behavior.
-- `app/db/models.py` — `Candidate.user_id` is the ownership root and has a unique constraint.
-- `app/db/session.py` — follow the existing lazy dedicated-session pattern.
-- `tests/test_identity.py` and `tests/test_health.py` — guard current authentication and import-isolation behavior.
-- `docs/architecture.md` and `docs/database.md` — source of planned authorization and retained-candidate constraints.
+- `docs/architecture.md` — accepted CV-first workflow and asynchronous-processing boundary.
+- `docs/database.md` — source-document and isolated PostgreSQL test guidance.
+- `app/candidates/schemas.py` — established Pydantic response conventions.
+- `app/identity/dependencies.py` and `app/identity/service.py` — authenticated local-user boundary.
+- `AGENTS.md` — contributor validation and documentation requirements.
+- `alembic/versions/20260830_0001_initial_prepbuddy_schema.py` — inspect locally before relying on a generated source-document unique-constraint name; it was omitted from supplied context.
 
-## Proposed files
+## Proposed new files
 
-- No new production module is required.
-- Optional: `tests/test_candidate_retrieval.py` only if retrieval coverage would make `tests/test_candidates.py` materially unclear; otherwise keep all candidate endpoint coverage in the existing test file.
-- No migration file should be created for this milestone.
+- `app/ingestion/__init__.py` — ingestion domain exceptions, if needed.
+- `app/ingestion/schemas.py` — pasted-CV request and safe receipt response models.
+- `app/ingestion/service.py` — canonicalization, SHA-256 computation, owner-scoped candidate lookup, and source-document persistence.
+- `app/ingestion/dependencies.py` — lazy session boundary and sanitized HTTP translation.
+- `tests/test_cv_ingestion.py` — unit/API/service tests for this endpoint and its failure cases.
+
+No Alembic migration is proposed because the supplied `SourceDocument` model already contains the required columns and uniqueness scope.
 
 ## 6. Coding-agent instructions
 
-Implement only the authenticated current-candidate retrieval milestone.
+Implement **only** authenticated pasted-CV intake; do not add files uploads, S3/object storage, Redis, background workers, LLM calls, profile versions, target-role APIs, or frontend work.
 
-1. Read `AGENTS.md`, `README.md`, `docs/architecture.md`, `docs/database.md`, and the existing candidate/identity tests before editing.
-2. Add `GET /candidates/me`, protected by the existing `get_current_user` dependency. Do not add a path parameter, list endpoint, candidate update, deletion, target-role behavior, document ingestion, or frontend work.
-3. Implement a candidates-domain query that scopes the database lookup exclusively to the authenticated local user ID. A user with no candidate must receive an intentional domain-level not-found result, not a leaked SQLAlchemy exception.
-4. Reuse `CandidateResponse` and its decimal serializer. Materialize the response while the session is open, then close the session before FastAPI serializes it.
-5. Follow the existing lazy-import pattern in `app/candidates/dependencies.py` so importing `app.main` and calling `/health` still do not initialize database configuration, SQLAlchemy, Auth0, or JWT modules.
-6. Map only the explicit no-candidate condition to generic HTTP 404. Map unexpected database/session/configuration failures to generic HTTP 503, and never include raw exceptions, SQL, database URLs, credentials, or candidate content in responses or logs.
-7. Do not change schema, models, migrations, creation semantics, Auth0 verification, or ownership constraints. Do not invent deletion behavior; retain current stored-row semantics unless the product owner explicitly supplies a contrary requirement.
-8. Add focused tests for successful retrieval, absent candidate, authenticated ownership scoping, unauthenticated short-circuiting, generic 503 sanitation, and dedicated-session closure. Use mocks/default test infrastructure; make any PostgreSQL test opt-in and rollback-safe.
-9. Run the specified focused tests, full tests, Ruff, advisor check, and whitespace check. Report exact commands and outcomes truthfully. If environment limitations prevent a command, state that clearly rather than claiming success.
-10. Preserve existing files and update README/project state only to describe behavior actually implemented and validated.
+1. Read `AGENTS.md`, `docs/architecture.md`, and `docs/database.md` first. Inspect the complete initial migration locally before relying on any generated source-document constraint name.
+2. Create `app/ingestion/` with explicit schemas, domain exceptions, service, and dependency boundary. Follow the existing candidate pattern: database/session imports must be lazy on protected paths; services receive caller-owned sessions; successful responses must be materialized before session close; failures must be rolled back and sanitized at the HTTP boundary.
+3. Add `POST /candidates/me/cv` in `app/main.py`, guarded by `get_current_user`. Convert `LocalUser.id` server-side to UUID. Never accept an ownership identifier, candidate identifier, client hash, or client processing status.
+4. Canonicalize pasted CV text deterministically, hash with SHA-256, and persist it in the existing `source_documents` table as `CV`/`PENDING`. The endpoint should be idempotent only in the limited duplicate sense: a repeated canonical CV for the same candidate returns generic 409 rather than creating another record. Different candidates must remain isolated and may submit identical text.
+5. Avoid logging raw CV content, hashes, Auth tokens, exception strings, database URLs, or storage details. Keep response and error messages generic as specified.
+6. Preserve all existing routes, models, migrations, documentation, and tests. Do not create a migration unless tests demonstrate the current schema cannot implement the contract.
+7. Add focused tests for happy path, canonicalized duplicate handling, candidate absence, ownership isolation, strict request validation, authentication/identity failures, rollback, response detachment, and error sanitization. Extend PostgreSQL HTTP coverage where practical.
+8. Update user-facing documentation and `.ai/project-state.md` only after implementation. Record only validation that was actually run; if Docker is unavailable, explicitly say PostgreSQL validation was not run.
+9. Run the required focused checks, then the disposable PostgreSQL runner when Docker is available. Fix relevant failures before reporting completion; do not claim unexecuted checks passed.
 
 ## 7. Definition of done
 
-- `GET /candidates/me` exists in `app/main.py` and requires the existing authenticated local-user dependency.
-- An authenticated user with a candidate receives HTTP 200 with the existing `CandidateResponse` fields; UUID fields serialize as strings and `experience_years` follows the established one-decimal-string-or-null behavior.
-- An authenticated user without a candidate receives HTTP 404 with the documented generic `Candidate not found` response and no database exception details.
-- The retrieval query is scoped by the authenticated user ID, with automated coverage demonstrating that one user's retrieval cannot return another user's candidate.
-- Missing or invalid credentials remain HTTP 401 with `WWW-Authenticate: Bearer`, and candidate persistence is not invoked.
-- Unexpected session, configuration, and database/query failures return a generic HTTP 503 candidate-service response; tests verify private simulated error text is absent from responses and captured logs.
-- Retrieval opens and closes a dedicated session and materializes a detached response before the session closes.
-- No Alembic migration, database model change, candidate update/list/delete route, CV ingestion feature, or authentication-provider behavior is introduced.
-- Focused candidate/identity/health tests, the full default test suite, Ruff, `python tools/project_advisor.py check`, and `git diff --check` have been run and their actual outcomes are recorded. Any opt-in PostgreSQL tests are either passed against an isolated migrated database or explicitly reported as skipped because `PREPBUDDY_TEST_DATABASE_URL` was not configured.
-- `README.md` and `.ai/project-state.md` accurately distinguish this implemented retrieval endpoint from still-planned broader resource authorization and onboarding workflows.
+- `POST /candidates/me/cv` exists and requires the existing bearer-authentication/local-user dependency.
+- A valid authenticated user who already owns a candidate can submit a valid pasted CV and receives HTTP 202 with only safe receipt metadata: source-document UUID, `CV` document type, and `PENDING` status.
+- The persisted row is owned by the authenticated user’s candidate, uses canonicalized submitted text, has a SHA-256 content hash, and does not require file-storage fields.
+- The route never accepts client-selected `user_id`, `candidate_id`, hash, or status; unknown fields are rejected with HTTP 422.
+- Blank text, text above the documented limit, and malformed bodies return HTTP 422 without persistence.
+- An authenticated user without a candidate receives HTTP 404 with `{"detail":"Candidate not found"}`.
+- Submitting equivalent canonical text twice for the same candidate returns HTTP 409 with `{"detail":"CV already submitted"}` and leaves one stored row. Two different candidate owners can submit identical text without cross-user conflict or disclosure.
+- Missing/invalid credentials still return the established HTTP 401 Bearer challenge; identity failures remain sanitized 503s; unexpected ingestion persistence/configuration failures return only `{"detail":"CV ingestion service unavailable"}` and do not leak CV text, hashes, database details, or private exception text.
+- Service tests demonstrate rollback on relevant SQLAlchemy failures and API tests demonstrate response materialization/session cleanup and owner scoping.
+- Documentation states that this endpoint stores pasted CV evidence but does not yet schedule extraction or generate a profile.
+- The coding agent reports outcomes for the specified focused pytest, Ruff, advisor, and diff checks; it additionally reports the disposable PostgreSQL runner outcome when Docker was available. No test outcome is assumed by this plan.

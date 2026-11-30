@@ -1,6 +1,6 @@
 # Project advisor
 
-Generate one basic implementation milestone and a concrete testing plan:
+Generate a short summary of the next implementation milestone alongside a detailed testing plan.
 
 Install dependencies with `python -m pip install -e '.[dev]'`, then fill in the
 project-root `.env` file (ignored by Git):
@@ -18,12 +18,14 @@ The script uses `python-dotenv` to read the project-root `.env` regardless of yo
 working directory. Exported environment variables override `.env` values, and
 `--model` overrides both. Git is required. The key and model are not stored in Python code.
 
-The command sends selected repository context to OpenAI and saves the validated
-response in `.ai/next-step.md`. Each successful run replaces that plan. Failed
-requests or invalid responses leave the previous plan intact. No implementation
-commands, tests, or migrations are executed by the advisor.
+The command sends selected repository context to OpenAI and refreshes two files
+from the same response on each successful run. Open `.ai/next-step-summary.md`
+for one plain-language sentence each on what will be built, why, and how. Each
+sentence is at most 25 words. `.ai/next-step.md` contains the full implementation
+and testing plan. Failed requests and invalid responses preserve both files.
+No implementation commands, tests, or migrations are executed by the advisor.
 
-The output contains:
+The detailed plan contains these sections.
 
 1. Current project state, with evidence and uncertainties
 2. One next milestone
@@ -39,14 +41,14 @@ The output contains:
 python tools/project_advisor.py next --dry-run
 ```
 
-This prints the context as JSON without credentials, network access, or writing a plan.
+This prints the context as JSON without credentials, network access, or writing output files.
 The context includes goals from the README, architecture, project state, decisions,
 database documentation, models and migrations, source and test files, Git status,
 and the latest 15 commit summaries. Uncommitted source changes and unignored new
 files are included. No live database connection is made.
 
 Collection excludes ignored files, environment files, secret/credential-named files,
-symlinks, dependency directories, caches, and the previous generated plan. Only
+symlinks, dependency directories, caches, and the generated plan and summary. Only
 selected text extensions are included in the reported structure and file contents.
 Files larger than 60 KB are omitted; content has a total 180 KB budget with core
 documentation prioritized. Omissions are reported to the model. Git summaries are
