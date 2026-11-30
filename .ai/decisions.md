@@ -143,6 +143,12 @@ Use `ADVISOR_MODEL` for advisor model configuration. Keep local configuration in
 `.env` only, with setup documented in [database setup](../docs/database.md) and
 [advisor setup](../docs/project-advisor.md).
 
+## Project advisor summary — 2026-11-30
+
+Generate the detailed implementation plan and a plain-language What, Why, and How
+in one structured response so both files describe the same milestone. Exclude both
+generated files from subsequent context collection. See [advisor output](../docs/project-advisor.md).
+
 ## Persistent local identity with lazy database access — 2026-09-28
 
 Superseding the subject-only `/me` probe, resolve the verified subject to the existing

@@ -1,6 +1,7 @@
 import io
 import json
 import subprocess
+from pathlib import Path
 from urllib.error import HTTPError
 
 import pytest
@@ -20,7 +21,20 @@ def repo(tmp_path):
     (tmp_path / "linked.py").symlink_to(tmp_path / ".env")
     (tmp_path / ".ai").mkdir()
     (tmp_path / ".ai/next-step.md").write_text("Previous plan")
+    (tmp_path / ".ai/next-step-summary.md").write_text("Previous summary")
     return tmp_path
+
+
+@pytest.fixture
+def plan():
+    return {
+        **{name: f"Details for {name}" for name in advisor.SECTIONS},
+        "summary": {
+            "What": "Let signed-in users submit pasted CV text.",
+            "Why": "The CV helps PrepBuddy build a candidate profile.",
+            "How": "Add an API route to check the text and save each CV once.",
+        },
+    }
 
 
 def test_context_includes_code_and_missing_evidence_but_excludes_private_files(repo):
@@ -30,7 +44,9 @@ def test_context_includes_code_and_missing_evidence_but_excludes_private_files(r
     assert context["git_history"] == "No commits yet."
     assert "do-not-send" not in json.dumps(context)
     assert "ignored.py" not in context["files"]
-    assert ".ai/next-step.md" not in context["files"]
+    for path in (".ai/next-step.md", ".ai/next-step-summary.md"):
+        assert path not in context["files"]
+        assert path not in context["repository_structure"]
     assert "docs/architecture.md: missing or symlink" in context["omitted_files"]
 
 
@@ -53,30 +69,43 @@ def response(plan, status="completed"):
     )
 
 
-def test_next_writes_all_sections_with_mocked_api(repo, monkeypatch):
+def test_next_writes_plan_and_summary_with_one_request(repo, monkeypatch, capsys, plan):
     monkeypatch.setattr(advisor, "ROOT", repo)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    plan = {name: f"Details for {name}" for name in advisor.SECTIONS}
+    requests = []
 
     def fake_open(request, timeout):
         payload = json.loads(request.data)
+        requests.append(payload)
         assert payload["store"] is False
         assert payload["model"] == "test-model"
-        assert payload["text"]["format"]["strict"] is True
+        output_format = payload["text"]["format"]
+        assert output_format["strict"] is True
+        schema = output_format["schema"]
+        assert schema["required"] == [*advisor.SECTIONS, "summary"]
+        assert schema["properties"]["summary"]["required"] == ["What", "Why", "How"]
         assert "app.py" in payload["input"]
         assert timeout == 120
         return response(plan)
 
     monkeypatch.setattr(advisor, "urlopen", fake_open)
     assert advisor.main(["next", "--model", "test-model"]) == 0
+    assert len(requests) == 1
     text = (repo / ".ai/next-step.md").read_text()
     for index, name in enumerate(advisor.SECTIONS, 1):
         assert f"## {index}. {name}" in text
+    assert (repo / ".ai/next-step-summary.md").read_text() == (
+        "# Next step summary\n\n"
+        "## What\n\nLet signed-in users submit pasted CV text.\n\n"
+        "## Why\n\nThe CV helps PrepBuddy build a candidate profile.\n\n"
+        "## How\n\nAdd an API route to check the text and save each CV once.\n"
+    )
+    assert "Saved " + str(repo / ".ai/next-step-summary.md") in capsys.readouterr().out
     assert (repo / "app.py").read_text() == "# Current implementation"
 
 
 @pytest.mark.parametrize("kind", ["http", "incomplete", "empty", "malformed"])
-def test_failure_preserves_previous_plan(repo, monkeypatch, kind):
+def test_failure_preserves_previous_outputs(repo, monkeypatch, kind):
     monkeypatch.setattr(advisor, "ROOT", repo)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
 
@@ -90,6 +119,37 @@ def test_failure_preserves_previous_plan(repo, monkeypatch, kind):
     monkeypatch.setattr(advisor, "urlopen", fake_open)
     assert advisor.main(["next", "--model", "test-model"]) == 1
     assert (repo / ".ai/next-step.md").read_text() == "Previous plan"
+    assert (repo / ".ai/next-step-summary.md").read_text() == "Previous summary"
+
+
+@pytest.mark.parametrize("invalid_how", [" ", "Line one.\nLine two.", "word " * 26])
+def test_invalid_summary_preserves_previous_outputs(repo, monkeypatch, plan, invalid_how):
+    monkeypatch.setattr(advisor, "ROOT", repo)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    plan["summary"]["How"] = invalid_how
+    monkeypatch.setattr(advisor, "urlopen", lambda *args, **kwargs: response(plan))
+
+    assert advisor.main(["next", "--model", "test-model"]) == 1
+    assert (repo / ".ai/next-step.md").read_text() == "Previous plan"
+    assert (repo / ".ai/next-step-summary.md").read_text() == "Previous summary"
+
+
+def test_plan_replace_failure_restores_previous_summary(repo, monkeypatch, plan):
+    plan_path = repo / ".ai/next-step.md"
+    summary_path = repo / ".ai/next-step-summary.md"
+    replace = Path.replace
+
+    def fail_plan_replace(source, target):
+        if target == plan_path:
+            raise PermissionError("Plan file is unavailable")
+        return replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", fail_plan_replace)
+    with pytest.raises(PermissionError, match="Plan file is unavailable"):
+        advisor.save_outputs(repo, plan, "test-model")
+    assert plan_path.read_text() == "Previous plan"
+    assert summary_path.read_text() == "Previous summary"
+    assert set((repo / ".ai").iterdir()) == {plan_path, summary_path}
 
 
 def test_dry_run_requires_no_credentials_and_does_not_write(repo, monkeypatch, capsys):
@@ -98,6 +158,7 @@ def test_dry_run_requires_no_credentials_and_does_not_write(repo, monkeypatch, c
     assert advisor.main(["next", "--dry-run"]) == 0
     assert "files" in json.loads(capsys.readouterr().out)
     assert (repo / ".ai/next-step.md").read_text() == "Previous plan"
+    assert (repo / ".ai/next-step-summary.md").read_text() == "Previous summary"
 
 
 def test_missing_credentials_is_actionable(repo, monkeypatch, capsys):
@@ -109,7 +170,7 @@ def test_missing_credentials_is_actionable(repo, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("override", ["none", "environment", "cli"])
-def test_dotenv_configuration_and_precedence(repo, monkeypatch, override):
+def test_dotenv_configuration_and_precedence(repo, monkeypatch, plan, override):
     monkeypatch.setattr(advisor, "ROOT", repo)
     monkeypatch.chdir(repo.parent)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
@@ -129,7 +190,7 @@ def test_dotenv_configuration_and_precedence(repo, monkeypatch, override):
         assert api_key == expected_key
         assert model == expected_model
         assert "local-key" not in json.dumps(context)
-        return {name: "Plan details" for name in advisor.SECTIONS}
+        return plan
 
     monkeypatch.setattr(advisor, "ask_llm", fake_llm)
     assert advisor.main(args) == 0
