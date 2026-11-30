@@ -1,6 +1,6 @@
 # Project state
 
-Last reviewed: 2026-10-29.
+Last reviewed: 2026-11-30.
 
 ## Present in the repository
 
@@ -40,6 +40,11 @@ Last reviewed: 2026-10-29.
   for persistence/configuration failures. Retained soft-deleted rows remain
   retrievable; deletion/restoration behavior is still planned. Tests:
   `tests/test_candidate_retrieval.py`, including in-memory SQLite ownership isolation.
+- Authenticated pasted CV intake: `POST /candidates/me/cv` in `app/main.py` and
+  `app/ingestion/` commits normalized text to the user's candidate as a `PENDING`
+  source document and returns a detached 202 receipt. The existing per-candidate
+  content constraint rejects duplicate CVs with 409. Errors omit submitted text.
+  Tests are in `tests/test_cv_ingestion.py` and `tests/test_api_postgresql.py`.
 - Local service configuration: `compose.yaml` and the Git-ignored `.env`.
 - Database credentials are required from environment configuration; Docker's
   PostgreSQL port is published only on host loopback. See `docs/database.md`.
@@ -49,20 +54,44 @@ Last reviewed: 2026-10-29.
 - Automated backend HTTP flow: `tests/test_api_postgresql.py` runs a real Uvicorn
   server with production JWT validation and committed PostgreSQL persistence.
   Only the external JWKS transport is replaced with generated signing keys.
-  Two users exercise onboarding, retrieval, validation, and ownership isolation.
+  Two users exercise onboarding, retrieval, pasted CV intake, validation, and
+  ownership isolation.
 
 ## Planned work
 
-The API skeleton and provider-neutral authentication boundary are implemented.
-Auth0 backend verification, authenticated candidate creation, and current-candidate
-retrieval are implemented.
+The API skeleton, Auth0 backend verification, authenticated candidate creation,
+current-candidate retrieval, and pasted CV intake are implemented.
 Live tenant configuration/testing, frontend login/session integration, candidate
-listing, ownership queries for other existing resources, CV ingestion, profile
-extraction, target-role selection, and resource authorization remain planned.
+listing, CV file upload and extraction, profile generation, target-role selection,
+and broader resource authorization remain planned.
 Database readiness checks,
 broader backend configuration, the Next.js frontend, background processing, and
 preparation workflows also remain planned. Follow the
 implementation order in `docs/architecture.md` when selecting the next milestone.
+
+## Pasted CV intake validation — 2026-11-30
+
+The endpoint accepts one nonblank `text` field of up to 20,000 characters before
+trimming. It reuses the authenticated candidate lookup and the current schema.
+The receipt contains the document UUID, `CV`, and `PENDING`. Processing jobs and
+profile generation remain planned. See the [API contract](../README.md#backend-api)
+and [content identity decision](decisions.md#pasted-cv-content-identity--2026-11-30).
+
+- `.venv/bin/python -m pytest -q tests/test_cv_ingestion.py tests/test_candidates.py tests/test_candidate_retrieval.py tests/test_identity.py tests/test_health.py`
+  passed with 95 tests and 2 PostgreSQL checks skipped.
+- `.venv/bin/python -m pytest -q` passed with 166 tests and 10 PostgreSQL checks
+  skipped. Both successful runs used Python 3.12 outside the sandbox after the
+  sandboxed HTTP test client timed out. Both reported two existing upstream warnings.
+- `.venv/bin/ruff check app tests`, `.venv/bin/python tools/project_advisor.py check`,
+  and `git diff --check` passed.
+- `.venv/bin/python tools/test_postgresql.py` stopped at its Docker preflight in
+  both environments. Docker Desktop's Linux engine was unavailable and no isolated
+  test database URL was configured, so PostgreSQL validation remains unverified.
+  The new HTTP test will verify committed storage, two-candidate isolation, and
+  concurrent duplicate submissions once an isolated PostgreSQL instance is available.
+- `.venv/bin/python tools/project_advisor.py next --dry-run` passed. The live
+  request failed in the sandbox. Automatic approval review rejected the network
+  retry pending authorization to send repository context to the OpenAI API.
 
 ## PostgreSQL and API flow validation — 2026-10-29
 

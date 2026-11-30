@@ -6,6 +6,8 @@ import os
 import socket
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from threading import Thread
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -18,7 +20,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import create_engine, delete, select
 from sqlalchemy.orm import sessionmaker
 
-from app.db.models import Candidate, User
+from app.db.enums import DocumentType, ProcessingStatus
+from app.db.models import Candidate, SourceDocument, User
 from app.identity.auth0 import get_auth0_configuration
 from app.main import create_app
 
@@ -142,3 +145,62 @@ def test_candidate_onboarding_over_http_with_postgresql(api):
             stored = session.scalar(select(Candidate).where(Candidate.id == UUID(candidate["id"])))
             assert str(stored.user_id) == candidate["user_id"]
             assert stored.name == candidate["name"]
+
+
+def test_pasted_cv_intake_over_http_with_postgresql(api):
+    client, headers, sessions = api
+    path = "/candidates/me/cv"
+    text = "Synthetic CV sample\nBackend Engineer\nRésumé example"
+    original = {"text": " \tSynthetic CV sample\r\nBackend Engineer\rRésumé example\n "}
+    normalized = {"text": text}
+    owner_auth, other_auth = headers(0), headers(1)
+    response = client.post(path, headers=owner_auth, json=original)
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Candidate not found"}
+
+    candidates = []
+    for auth in (owner_auth, other_auth):
+        response = client.post("/candidates", headers=auth, json={})
+        assert response.status_code == 201
+        candidates.append(UUID(response.json()["id"]))
+
+    accepted = client.post(
+        path, headers=owner_auth, json=original, params={"candidate_id": str(candidates[1])},
+    )
+    duplicate = client.post(path, headers=owner_auth, json=normalized)
+    assert duplicate.status_code == 409
+    assert duplicate.json() == {"detail": "CV already submitted"}
+
+    # Concurrent requests for the other candidate share the content uniqueness rule.
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        attempts = [
+            executor.submit(client.post, path, headers=other_auth, json=body)
+            for body in (original, normalized)
+        ]
+        first, second = sorted(
+            (attempt.result() for attempt in attempts), key=lambda response: response.status_code,
+        )
+    assert second.status_code == 409
+    assert second.json() == {"detail": "CV already submitted"}
+
+    document_ids = []
+    for response in (accepted, first):
+        assert response.status_code == 202
+        receipt = response.json()
+        document_ids.append(UUID(receipt["id"]))
+        assert receipt == {"id": receipt["id"], "document_type": "CV", "status": "PENDING"}
+
+    with sessions() as session:
+        documents = session.scalars(
+            select(SourceDocument).where(SourceDocument.candidate_id.in_(candidates))
+        ).all()
+        assert len(documents) == 2
+        assert {document.candidate_id: document.id for document in documents} == dict(
+            zip(candidates, document_ids, strict=True)
+        )
+        for document in documents:
+            assert document.extracted_text == text
+            assert document.content_hash == sha256(text.encode("utf-8")).hexdigest()
+            assert document.document_type is DocumentType.CV
+            assert document.status is ProcessingStatus.PENDING
+            assert document.storage_key is document.original_filename is document.mime_type is None
