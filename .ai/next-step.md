@@ -1,148 +1,78 @@
 # Next implementation step
 
-Generated: 2026-10-29T18:27:10+00:00 | Model: gpt-5.6-terra
+Generated: 2026-11-30T22:01:33+00:00 | Model: gpt-6.1-sol
 
 ## 1. Current project state
 
-## Implemented
-
-- FastAPI provides database-independent `GET /health`, Auth0-backed identity resolution via `GET /me`, authenticated candidate creation via `POST /candidates`, and owner-scoped candidate retrieval via `GET /candidates/me` (`app/main.py`).
-- Candidate ownership is enforced as zero-or-one candidate per user by `Candidate.user_id` and `uq_candidates_user_id` (`app/db/models.py`, `alembic/versions/20261024_0002_one_candidate_per_user.py`).
-- The database schema already contains `source_documents`, including `candidate_id`, `document_type`, `content_hash`, `extracted_text`, and a per-candidate/document-type/content-hash uniqueness rule (`app/db/models.py`).
-- Existing project-state notes report historical successful mock, SQLite, and disposable PostgreSQL validation for the current candidate APIs (`.ai/project-state.md`), but no commands have been executed for the proposed milestone in this recommendation.
-
-## Not implemented
-
-- CV ingestion, source-document API endpoints, text extraction, object storage, background work, candidate-profile extraction, target-role selection, and baseline evaluation remain planned (`.ai/project-state.md`, `docs/architecture.md`).
-- The architecture’s next implementation order after identity/candidate ownership is document upload and text extraction (`docs/architecture.md` §15). No queue or object-storage provider dependency is present in `pyproject.toml`.
-
-## Uncertainty
-
-- The initial migration source is omitted from supplied context, so its generated database constraint name cannot be confirmed from the migration file. The implementation should derive or verify the SQLAlchemy metadata constraint name in tests rather than assuming a PostgreSQL constraint-name string.
-- Database evidence is schema/migration context only; no live database inspection was performed for this recommendation.
+- **Implemented:** authenticated user resolution, candidate creation/retrieval, and pasted CV intake are wired in `app/main.py`. `app/ingestion/service.py` commits canonical CV text as a `PENDING` source document and rejects duplicate content.
+- **Current gap:** intake returns a document UUID, but no implemented route lets its owner retrieve that document's processing status. `CVReceipt` in `app/ingestion/schemas.py` intentionally permits only `PENDING`.
+- **Schema support:** `SourceDocument` in `app/db/models.py` already stores document type and status; `ProcessingStatus` in `app/db/enums.py` defines all four processing states. These tables and enums are persistence foundations, not evidence of an implemented worker or profile extractor.
+- **Repository evidence:** supplied Git status is clean, and the latest commit is `68ed9e5`, “Add CV ingestion endpoint,” consistent with the source. Background processing and profile generation remain planned in `docs/architecture.md` and `.ai/project-state.md`.
+- **Uncertainty:** the initial migration, CV unit tests, several other tests, and the PostgreSQL runner source were omitted from the supplied context. Inspect them before editing. Historical validation notes are not current verification; no tests were executed or live database inspected for this recommendation.
 
 ## 2. Next milestone
 
-## Add authenticated pasted-CV intake
+## Retrieve an owned CV's processing status
+Implement **`GET /candidates/me/cv/{document_id}`** as a small, authenticated read endpoint using the existing schema.
 
-Implement one small ingestion boundary: `POST /candidates/me/cv` accepts validated pasted CV text for the authenticated user, persists it as that candidate’s `SourceDocument`, and returns a minimal `202 Accepted` receipt with `PENDING` processing status.
+Return HTTP 200 with exactly `id`, `document_type`, and `status` for an owned CV. Support `PENDING`, `PROCESSING`, `SUCCEEDED`, and `FAILED` in a new response schema while preserving the existing POST receipt contract.
 
-This milestone deliberately does **not** upload files, configure object storage, extract files, call an LLM, or run background jobs. It establishes the owned, deduplicated source-evidence record required before CV processing can be added.
+Return the same generic HTTP 404 for an unknown document, another user's document, a non-CV document, or an absent candidate. Preserve existing authentication failures and return a sanitized 503 for persistence/configuration failures.
+
+This milestone reads stored state only. It does not create processing jobs, extract profiles, expose CV text, or change document status.
 
 ## 3. Reasoning
 
-The product workflow is CV-first, and the accepted implementation order places document ingestion immediately after the implemented identity and candidate-ownership work (`README.md`, `docs/architecture.md` §7 and §15). A pasted-text endpoint is the smallest useful and testable entry point because the README explicitly includes “CV Upload / Paste,” while the existing schema already supports a CV source document (`SourceDocument.document_type == CV`, `content_hash`, `extracted_text`, and `status` in `app/db/models.py`).
+The current CV receipt cannot be followed up through the API. An owner-scoped status lookup closes that immediate product gap and establishes the resource authorization boundary needed before asynchronous processing is exposed to users.
 
-The endpoint should be ownership-scoped through the existing authenticated local user and candidate lookup rather than accepting candidate IDs from clients. It should preserve the architecture’s source-evidence boundary without prematurely introducing S3, Redis, workers, files, or profile extraction. Returning `PENDING` is honest: the text is durably accepted, but the downstream extraction/profile pipeline is not implemented yet.
+`docs/architecture.md` explicitly calls for displaying durable processing states. Implementing their retrieval now uses the existing `SourceDocument` model without introducing a queue, AI provider, file storage, or schema migration. It is a smaller, independently testable increment than combining worker operations, extraction, and profile versioning.
 
-Target-role selection is also product-relevant, but the documented sequence puts it after CV/profile processing. Building pasted-CV intake first creates the evidence record that later profile extraction and review will need.
+This does not make pending CVs process automatically. That limitation must remain explicit rather than presenting a status endpoint as completed extraction functionality.
 
 ## 4. Tasks
 
-1. **Define the narrow HTTP contract and persistence behavior.**
-   - Add a request schema for `POST /candidates/me/cv` with exactly one `text` field; forbid unknown fields, trim surrounding whitespace, reject blank/whitespace-only input, and set a conservative explicit maximum payload length suitable for pasted text (document the selected limit).
-   - Add a receipt response schema that exposes only safe metadata: source-document UUID, `CV` document type, and `PENDING` status. Do **not** return CV text, its content hash, database errors, or storage details.
-   - Canonicalize text deterministically before hashing and persistence (at minimum normalize CRLF/CR to LF and trim outer whitespace). Compute a SHA-256 hex content hash from the canonical UTF-8 text.
-   - Persist `SourceDocument` with the authenticated user’s existing candidate ID, `DocumentType.CV`, the hash, canonical text in `extracted_text`, and `ProcessingStatus.PENDING`. Leave file-specific fields such as `storage_key`, filename, and MIME type null.
-   - If the authenticated user has no candidate, return the existing generic `404 {"detail":"Candidate not found"}`. A duplicate canonical CV for the same candidate must return generic `409 {"detail":"CV already submitted"}`. Unexpected persistence/configuration failures must return generic `503 {"detail":"CV ingestion service unavailable"}`.
-
-2. **Implement a small `app/ingestion/` module without changing unrelated modules.**
-   - Add service code using caller-owned sessions to: locate the candidate only by server-derived user ID, insert the source document, commit it, roll back on SQLAlchemy failures, and translate only the source-document duplicate constraint path into a domain duplicate exception.
-   - Add dependency/HTTP-boundary code following the established patterns in `app/candidates/dependencies.py`: lazy database imports, dedicated session ownership, detached response materialization before session closure, and sanitized HTTP errors.
-   - Reuse the existing identity dependency in `app/main.py`; the route must not accept `candidate_id`, `user_id`, a caller-provided status, or a caller-provided hash.
-   - Do not add a migration unless implementation reveals that the existing schema cannot represent this contract. The supplied model indicates that it can.
-
-3. **Add focused tests before or alongside implementation.**
-   - Add API/service tests covering the happy path: an authenticated owner with a candidate receives 202; the stored document is a CV, contains canonicalized text, has a deterministic SHA-256 hash, and is `PENDING`.
-   - Cover ownership isolation: two users with separate candidates can submit identical CV text because the uniqueness scope includes candidate ownership; client query/body attempts to select an owner must be rejected or ignored according to the strict request schema.
-   - Cover failures: no candidate gives 404; missing/invalid authentication remains 401 with `WWW-Authenticate: Bearer`; identity resolution remains 503; blank input, oversized input, and unknown fields give 422; a repeated canonical CV for the same candidate gives 409; session/configuration/query/commit failures roll back where applicable and expose no private text, hash, URL, or database detail.
-   - Include a real-service ownership query test using SQLite where compatible, plus the existing opt-in PostgreSQL HTTP flow to verify committed storage and duplicate behavior against PostgreSQL.
-
-4. **Update concise implementation documentation and project state.**
-   - Update `README.md` with the new endpoint, accepted body, 202/404/409/422/503 behavior, and the explicit limitation that processing is not yet scheduled or performed.
-   - Update `docs/architecture.md` only if needed to distinguish implemented pasted-text intake from still-planned file upload, object storage, and asynchronous extraction.
-   - Update `.ai/project-state.md` after implementation with exact validation commands actually run and whether disposable PostgreSQL validation was available. Add a focused decision entry only if a durable policy is selected beyond this endpoint (for example, canonicalization or duplicate semantics).
-
-5. **Validate the change.**
-   - Prerequisite: use Python 3.12+ and install development dependencies: `python -m pip install -e '.[dev]'`.
-   - Run focused checks:
-     ```bash
-     python -m pytest -q tests/test_cv_ingestion.py tests/test_candidates.py tests/test_candidate_retrieval.py tests/test_identity.py tests/test_health.py
-     ruff check app tests
-     python tools/project_advisor.py check
-     git diff --check
-     ```
-     Expected result: all selected tests pass; Ruff, advisor required-file checks, and whitespace checks report no failures.
-   - Prerequisite for PostgreSQL validation: Docker Desktop is running and available to the shell (`docker version` shows client and server). Run:
-     ```bash
-     .venv/bin/python tools/test_postgresql.py
-     ```
-     Expected result: the disposable pgvector database applies migrations, the full suite includes the new PostgreSQL/API path, and the runner cleans up its container/network. If Docker is unavailable, do not substitute a development database; report PostgreSQL validation as unverified.
-   - Manual happy-path check, only with a migrated local database and valid Auth0 user token:
-     ```bash
-     curl -i -X POST http://127.0.0.1:8000/candidates/me/cv \
-       -H 'Authorization: Bearer YOUR_ACCESS_TOKEN' \
-       -H 'Content-Type: application/json' \
-       --data '{"text":"Jane Doe\nBackend Engineer\nPython, PostgreSQL"}'
-     ```
-     Expected result: HTTP 202 and a receipt containing a document UUID, `CV`, and `PENDING`; repeating the same canonical text for that user returns HTTP 409. Do not place real CV content in committed fixtures or logs.
+1. **Inspect and prepare.** Read the omitted ingestion tests, initial migration, PostgreSQL runner, and existing candidate retrieval tests. From the repository root, use Python 3.12+ and install dependencies with `python -m venv .venv` if needed, then `.venv/bin/python -m pip install -e '.[dev]'`. Keep `.env` and development database volumes unchanged.
+2. **Implement the scoped read service and response.** Add a separate CV status response schema. Query `SourceDocument` joined to `Candidate`, requiring the requested UUID, `Candidate.user_id == authenticated_user_id`, and document type `CV` in the same query. Raise a domain-level not-found exception when no row matches. Roll back SQLAlchemy failures. Preserve existing retained soft-deleted candidate behavior; do not add deletion policy.
+3. **Wire the HTTP boundary.** Add a lazy, dedicated-session retrieval wrapper and the GET route behind `get_current_user`. Materialize the response before closing the session. Use HTTP 404 with `{"detail":"CV not found"}` for every intentional miss and HTTP 503 with `{"detail":"CV retrieval service unavailable"}` for unexpected persistence/configuration errors. Do not return raw text, hashes, storage details, extraction output, or error messages.
+4. **Add focused automated tests.** Create `tests/test_cv_retrieval.py` covering all four stored statuses, exact response fields, authenticated UUID propagation, unknown documents, absent candidates, another owner's CV, wrong document type, malformed UUIDs, missing/invalid credentials, and persistence/session/serialization failures. Assert 401 with the Bearer challenge, 422 for malformed UUIDs, indistinguishable 404 responses for resource misses, generic 503 errors, rollback, and session closure. Ensure a client-supplied ownership query parameter cannot redirect the lookup. Run `.venv/bin/python -m pytest -q tests/test_cv_retrieval.py tests/test_cv_ingestion.py tests/test_candidate_retrieval.py tests/test_identity.py tests/test_health.py`; expected result is passing applicable tests, with PostgreSQL-only skips reported explicitly when no isolated database is configured.
+5. **Verify real persistence and isolation.** Extend `tests/test_api_postgresql.py` so a submitted CV's receipt UUID can be retrieved by its owner but not the second user; verify an unknown UUID also returns the identical 404. Add database-backed coverage for the real query's document-type filter and all four states using synthetic fixtures. With Docker Desktop running and `docker version` showing a server, run `.venv/bin/python tools/test_postgresql.py`. Expected: fresh migrations apply, the full suite passes including PostgreSQL checks, and the disposable resources are cleaned up. Never use the development database; if Docker is unavailable, report this validation as unverified.
+6. **Document and validate the bounded change.** Update the API contract and project state, explicitly retaining processing as planned. Run `.venv/bin/python -m pytest -q`, `.venv/bin/ruff check app tests alembic tools`, and `git diff --check`. Expected: no introduced failures, lint errors, or whitespace errors. Record actual outcomes and skips without copying historical pass claims.
 
 ## 5. Relevant files
 
-## Existing files to modify
+## Existing files
+- `app/main.py` — add the authenticated GET route.
+- `app/ingestion/schemas.py` — add a status response without changing `CVReceipt`.
+- `app/ingestion/__init__.py` — add the intentional not-found exception.
+- `app/ingestion/service.py` — implement the owner- and type-scoped document query.
+- `app/ingestion/dependencies.py` — lazy session handling and sanitized HTTP translation.
+- `app/db/models.py`, `app/db/enums.py` — reuse existing ownership, document type, and status definitions; no changes expected.
+- `tests/test_cv_ingestion.py`, `tests/test_candidate_retrieval.py` — inspect existing patterns and retain regression coverage; contents were omitted.
+- `tests/test_api_postgresql.py` — extend the real HTTP ownership flow.
+- `tools/test_postgresql.py`, `compose.test.yaml`, `docs/database.md` — existing isolated database validation mechanism; runner source was omitted.
+- `alembic/versions/20260830_0001_initial_prepbuddy_schema.py` — inspect schema compatibility; do not modify the historical migration.
+- `README.md`, `docs/architecture.md`, `.ai/project-state.md` — document the implemented read contract and remaining limitations.
 
-- `app/main.py` — register the authenticated `POST /candidates/me/cv` route using the existing `get_current_user` dependency.
-- `app/db/models.py` — reuse `SourceDocument`, `DocumentType`, and `ProcessingStatus`; modify only if a concrete implementation defect is discovered.
-- `app/candidates/service.py` or a small shared candidate lookup helper — reuse/refactor carefully if needed for server-derived owner-to-candidate lookup; preserve current candidate API behavior.
-- `app/candidates/dependencies.py` — preserve its retrieval/creation behavior; only share code if doing so remains clear and fully covered.
-- `README.md` — document the implemented CV intake contract and the absence of processing.
-- `.ai/project-state.md` — record the completed milestone and actual validation status.
-- `.ai/decisions.md` — update only if a new durable ingestion decision is made.
-- `tests/test_api_postgresql.py` — extend the real HTTP/PostgreSQL flow with CV intake if this remains the repository’s integration-test location.
-
-## Existing files to consult, not necessarily modify
-
-- `docs/architecture.md` — accepted CV-first workflow and asynchronous-processing boundary.
-- `docs/database.md` — source-document and isolated PostgreSQL test guidance.
-- `app/candidates/schemas.py` — established Pydantic response conventions.
-- `app/identity/dependencies.py` and `app/identity/service.py` — authenticated local-user boundary.
-- `AGENTS.md` — contributor validation and documentation requirements.
-- `alembic/versions/20260830_0001_initial_prepbuddy_schema.py` — inspect locally before relying on a generated source-document unique-constraint name; it was omitted from supplied context.
-
-## Proposed new files
-
-- `app/ingestion/__init__.py` — ingestion domain exceptions, if needed.
-- `app/ingestion/schemas.py` — pasted-CV request and safe receipt response models.
-- `app/ingestion/service.py` — canonicalization, SHA-256 computation, owner-scoped candidate lookup, and source-document persistence.
-- `app/ingestion/dependencies.py` — lazy session boundary and sanitized HTTP translation.
-- `tests/test_cv_ingestion.py` — unit/API/service tests for this endpoint and its failure cases.
-
-No Alembic migration is proposed because the supplied `SourceDocument` model already contains the required columns and uniqueness scope.
+## Proposed file
+- `tests/test_cv_retrieval.py` — focused HTTP, service, failure-handling, and opt-in PostgreSQL query tests.
 
 ## 6. Coding-agent instructions
 
-Implement **only** authenticated pasted-CV intake; do not add files uploads, S3/object storage, Redis, background workers, LLM calls, profile versions, target-role APIs, or frontend work.
+Implement only the owned-CV status retrieval milestone described above. Inspect omitted files before relying on their behavior. Preserve all existing files, POST response semantics, canonicalization rules, authentication wiring, and retained-candidate behavior.
 
-1. Read `AGENTS.md`, `docs/architecture.md`, and `docs/database.md` first. Inspect the complete initial migration locally before relying on any generated source-document constraint name.
-2. Create `app/ingestion/` with explicit schemas, domain exceptions, service, and dependency boundary. Follow the existing candidate pattern: database/session imports must be lazy on protected paths; services receive caller-owned sessions; successful responses must be materialized before session close; failures must be rolled back and sanitized at the HTTP boundary.
-3. Add `POST /candidates/me/cv` in `app/main.py`, guarded by `get_current_user`. Convert `LocalUser.id` server-side to UUID. Never accept an ownership identifier, candidate identifier, client hash, or client processing status.
-4. Canonicalize pasted CV text deterministically, hash with SHA-256, and persist it in the existing `source_documents` table as `CV`/`PENDING`. The endpoint should be idempotent only in the limited duplicate sense: a repeated canonical CV for the same candidate returns generic 409 rather than creating another record. Different candidates must remain isolated and may submit identical text.
-5. Avoid logging raw CV content, hashes, Auth tokens, exception strings, database URLs, or storage details. Keep response and error messages generic as specified.
-6. Preserve all existing routes, models, migrations, documentation, and tests. Do not create a migration unless tests demonstrate the current schema cannot implement the contract.
-7. Add focused tests for happy path, canonicalized duplicate handling, candidate absence, ownership isolation, strict request validation, authentication/identity failures, rollback, response detachment, and error sanitization. Extend PostgreSQL HTTP coverage where practical.
-8. Update user-facing documentation and `.ai/project-state.md` only after implementation. Record only validation that was actually run; if Docker is unavailable, explicitly say PostgreSQL validation was not run.
-9. Run the required focused checks, then the disposable PostgreSQL runner when Docker is available. Fix relevant failures before reporting completion; do not claim unexecuted checks passed.
+Derive ownership exclusively from the authenticated local user. Enforce owner, UUID, and CV type together in the persistence query; do not fetch an unrestricted document and authorize it afterward. Use indistinguishable not-found responses for unavailable resources. Keep synchronous database work off the async event loop through the existing synchronous route pattern, load persistence lazily, and serialize before session closure.
+
+Do not add migrations, queues, background tasks, AI adapters, upload support, retries, list endpoints, or status mutations. Do not reuse the POST-only `PENDING` literal response for reads or broaden that existing receipt unnecessarily. Never expose or log private source content, raw database exceptions, or stored processing errors.
+
+Add the focused and database-backed tests, run the specified validation where prerequisites permit, and report actual results and blockers. Preserve database-independent `/health` behavior and existing tests that protect lazy imports. Update documentation only to reflect this implemented increment; do not regenerate advisor plans or export repository context.
 
 ## 7. Definition of done
 
-- `POST /candidates/me/cv` exists and requires the existing bearer-authentication/local-user dependency.
-- A valid authenticated user who already owns a candidate can submit a valid pasted CV and receives HTTP 202 with only safe receipt metadata: source-document UUID, `CV` document type, and `PENDING` status.
-- The persisted row is owned by the authenticated user’s candidate, uses canonicalized submitted text, has a SHA-256 content hash, and does not require file-storage fields.
-- The route never accepts client-selected `user_id`, `candidate_id`, hash, or status; unknown fields are rejected with HTTP 422.
-- Blank text, text above the documented limit, and malformed bodies return HTTP 422 without persistence.
-- An authenticated user without a candidate receives HTTP 404 with `{"detail":"Candidate not found"}`.
-- Submitting equivalent canonical text twice for the same candidate returns HTTP 409 with `{"detail":"CV already submitted"}` and leaves one stored row. Two different candidate owners can submit identical text without cross-user conflict or disclosure.
-- Missing/invalid credentials still return the established HTTP 401 Bearer challenge; identity failures remain sanitized 503s; unexpected ingestion persistence/configuration failures return only `{"detail":"CV ingestion service unavailable"}` and do not leak CV text, hashes, database details, or private exception text.
-- Service tests demonstrate rollback on relevant SQLAlchemy failures and API tests demonstrate response materialization/session cleanup and owner scoping.
-- Documentation states that this endpoint stores pasted CV evidence but does not yet schedule extraction or generate a profile.
-- The coding agent reports outcomes for the specified focused pytest, Ruff, advisor, and diff checks; it additionally reports the disposable PostgreSQL runner outcome when Docker was available. No test outcome is assumed by this plan.
+- An authenticated owner can follow the UUID returned by CV intake and receive HTTP 200 containing exactly `id`, `document_type: CV`, and the stored processing status.
+- Automated tests demonstrate serialization of all four states without introducing a worker or changing state during GET requests.
+- Unknown, foreign-owned, non-CV, and absent-candidate lookups produce the identical generic 404 response; ownership query parameters cannot bypass scoping.
+- Missing or invalid credentials retain HTTP 401 and the Bearer challenge; malformed UUIDs return 422; unexpected persistence/configuration failures return sanitized 503 responses.
+- Responses and captured logs contain no CV text, content hashes, storage information, or private error details. Sessions close on success and failure, and SQLAlchemy failures trigger rollback.
+- Existing CV submission behavior and database-independent health checks remain unchanged; no schema migration is introduced.
+- Focused tests, regression tests, Ruff, and whitespace checks have recorded actual outcomes. The isolated PostgreSQL run verifies committed HTTP retrieval and real query isolation, or is explicitly documented as unverified if unavailable.
+- Documentation clearly distinguishes implemented status retrieval from still-planned processing. No validation outcome is assumed in advance.

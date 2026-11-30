@@ -1,5 +1,14 @@
 # Architectural decisions
 
+## Project advisor milestone scope — 2026-11-30
+
+Use the accepted MVP implementation order to choose one complete, testable capability or
+workflow. Group its remaining endpoints, pages, supporting dependencies, and integration
+checks in one plan. This supersedes the original advisor decision on milestone size and
+uses the existing repository evidence and structured plan and summary. See the
+[MVP implementation order](../docs/architecture.md#15-mvp-implementation-order) and
+[advisor workflow](../docs/project-advisor.md).
+
 ## Pasted CV content identity — 2026-11-30
 
 Normalize CRLF and CR to LF and trim surrounding whitespace before storing
