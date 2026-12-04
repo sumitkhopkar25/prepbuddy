@@ -1,5 +1,25 @@
 # Architectural decisions
 
+## Durable CV text ingestion — 2026-12-01
+
+Use one PostgreSQL job per CV and commit it together with source evidence.
+Dispatch reservations, leases, and generation/attempt checks support recovery
+and atomic retry. Use a Redis sorted set for the worker queue.
+The queue only needs to deliver an attempt identifier. A sorted-set member
+deduplicates repeated publication while waiting for a worker, and PostgreSQL
+already owns retries, time limits, and completion. See the
+[Redis pop command](https://redis.io/docs/latest/commands/bzpopmin/) and
+[CV persistence design](../docs/database.md#cv-ingestion-persistence).
+
+Store original uploads through boto3 with opaque keys, private S3-compatible
+access, and a bounded orphan reconciler. Use SeaweedFS for the local Compose
+configuration. Use pypdf for PDF and bounded ZIP/defused XML parsing for DOCX,
+with validation and extraction in a resource-limited subprocess. Files use
+byte hashes and pasted text retains its canonical hash. Semantic deduplication
+is deferred. The documented API exposes owned CV metadata, extracted text, and
+safe failures. See the [API and limits](../README.md#cv-ingestion) and
+[SeaweedFS standalone setup](https://github.com/seaweedfs/seaweedfs/blob/4.55/weed/command/mini.go).
+
 ## Project advisor milestone scope — 2026-11-30
 
 Use the accepted MVP implementation order to choose one complete, testable capability or

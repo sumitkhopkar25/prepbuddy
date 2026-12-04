@@ -2,12 +2,12 @@
 
 ## What
 
-Add a secure endpoint for candidates to check the processing status of a submitted CV.
+Build a complete backend workflow for CV file uploads, background text extraction, processing status, and safe retries.
 
 ## Why
 
-Candidates currently receive a submission receipt but cannot use it to check their CV's stored status.
+Candidates need reliable CV text before PrepBuddy can extract and confirm their profiles.
 
 ## How
 
-Look up the requested CV under the signed-in user's account and return only its identifier, type, and processing status.
+Store uploads privately and use recoverable background jobs so accepted CVs become readable text without blocking requests.

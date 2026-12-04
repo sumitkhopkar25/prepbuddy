@@ -947,9 +947,9 @@ python -m pip install -e '.[dev]'
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-`GET /health` returns HTTP 200 with `{"status": "ok"}`. This is a process liveness
-check and does not verify database readiness. The API skeleton requires no `.env`
-or running PostgreSQL instance. `POST /health` returns HTTP 405.
+`GET /health` returns HTTP 200 with `{"status": "ok"}`. Process liveness works
+without configuration or running PostgreSQL, Redis, object storage, or Auth0.
+`POST /health` returns HTTP 405.
 
 `GET /me` validates an Auth0 user access token, resolves or creates the local user,
 and returns its UUID and verified external subject. Authentication remains disabled
@@ -997,6 +997,8 @@ Retrieval includes the owned row as stored, including retained soft-deleted rows
 deletion/restoration behavior remains planned. Candidate listing, broader resource
 authorization, and target-role selection also remain planned.
 
+### CV ingestion
+
 `POST /candidates/me/cv` stores pasted CV text for the authenticated user's
 candidate. Send the Auth0 access token and a JSON object with a single `text` field.
 
@@ -1015,20 +1017,114 @@ the source-document UUID and processing metadata.
 
 | Status | Meaning |
 | --- | --- |
-| 202 | PrepBuddy stored the CV. `PENDING` indicates that downstream processing is still to come. |
+| 202 | PrepBuddy committed the CV and its processing job. The acceptance receipt always reports `PENDING`. |
 | 401 | The access token is missing or invalid. The response includes `WWW-Authenticate: Bearer`. |
 | 404 | The user has no candidate. The detail is `Candidate not found`. |
 | 409 | The candidate already has this canonical CV text. The detail is `CV already submitted`. |
 | 422 | The body is malformed, contains extra fields, or supplies blank, oversized, or invalid text. The response omits submitted content. |
 | 503 | The identity service or CV ingestion service is unavailable. The response contains a generic error. |
 
-File uploads, extraction, profile generation, and processing jobs remain planned.
+`POST /candidates/me/cv/files` accepts one multipart field named `file`.
+
+```bash
+curl http://127.0.0.1:8000/candidates/me/cv/files \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -F 'file=@./example.pdf;type=application/pdf'
+```
+
+Upload a PDF or DOCX up to 10 MiB. PrepBuddy checks the signature and document
+structure. The multipart part may declare the matching MIME type or
+`application/octet-stream`, or omit the part MIME type. PDFs may
+have up to 100 pages. DOCX archives may have up to 512 entries, 32 MiB of
+uncompressed content, and 8 MiB per XML part read during validation and extraction.
+The parser has a 12-second wall-clock limit, and extraction accepts up to 200,000
+characters of text.
+
+The upload returns the same 202 receipt as pasted text after PrepBuddy saves the
+original privately and commits the document and processing job. File deduplication
+uses the original bytes' SHA-256 hash per candidate. Pasted CVs use the canonical
+text hash. Two different file encodings can produce the same extracted text.
+
+| Upload status | Meaning |
+| --- | --- |
+| 404 | The authenticated user has no candidate. |
+| 409 | The candidate already submitted these bytes. |
+| 413 | The file exceeds 10 MiB or the multipart request exceeds the file limit plus 64 KiB of overhead. |
+| 415 | The format or declared media type is unsupported. |
+| 422 | The multipart body is invalid, or the document is malformed, encrypted, or outside a structural limit. |
+| 503 | The identity, ingestion, or private storage service is unavailable. |
+
+| Endpoint | Result |
+| --- | --- |
+| `GET /candidates/me/cv/documents?limit=20&cursor=…` | Returns `items` and `next_cursor`. Items contain the document UUID, type, sanitized filename, MIME type, timestamps, status, and failure code. The empty page has `items: []` and `next_cursor: null`. Use the returned cursor to fetch the next page. The limit accepts 1–100, and invalid pagination returns 422. A missing candidate returns 404. |
+| `GET /candidates/me/cv/documents/{document_id}` | Returns the same metadata and `extracted_text`. Text appears after `SUCCEEDED`. Earlier and failed states return `null` for text. |
+| `POST /candidates/me/cv/documents/{document_id}/retry` | Returns a 202 `PENDING` receipt and starts a fresh processing attempt for a `FAILED` CV. Other states return 409. |
+
+Lookup and retry return the same 404 for missing and foreign documents. Protected
+routes require an Auth0 Bearer token and retain the existing 401 challenge and
+generic 503 errors. The API exposes safe status and failure codes, with private
+storage access limited to the application.
+
+CVs transition through `PENDING`, `PROCESSING`, and `SUCCEEDED` or `FAILED`.
+Temporary storage or processing outages and expired worker leases trigger up to
+three total attempts per processing generation, with five- and ten-second backoff.
+Permanent failures reach `FAILED` immediately. A textless document reports
+`NO_TEXT`, a missing original reports `SOURCE_MISSING`, and a document that
+exceeds parser limits reports `DOCUMENT_LIMIT_EXCEEDED`. Invalid or changed
+originals report `INVALID_DOCUMENT`. Other failures use the corresponding safe
+codes `UNSUPPORTED_FORMAT`, `ENCRYPTED_DOCUMENT`, `STORAGE_UNAVAILABLE`,
+`PROCESSING_UNAVAILABLE`, or `PROCESSING_INTERRUPTED`.
+
+`SUCCEEDED` means extracted text is ready to retrieve. OCR, encrypted PDFs,
+legacy DOC, document downloads, deletion and restoration, profile generation,
+taxonomy mapping, target-role evaluation, and the frontend remain future work.
+
+### Run CV ingestion locally
+
+Use Python 3.12+ on Linux or WSL for the isolated parser. Start with the existing
+database and Auth0 settings, then add these values to the Git-ignored `.env`.
+Choose a local storage access key and secret before starting Compose.
+
+```dotenv
+CV_REDIS_URL=redis://127.0.0.1:6379/0
+CV_S3_ENDPOINT_URL=http://127.0.0.1:8333
+CV_S3_BUCKET=prepbuddy-cvs
+CV_S3_ACCESS_KEY_ID=<local-access-key>
+CV_S3_SECRET_ACCESS_KEY=<local-secret-key>
+```
+
+```bash
+docker compose -f compose.yaml -f compose.ingestion.yaml up -d
+.venv/bin/python -m alembic upgrade head
+```
+
+The opt-in Compose file adds loopback Redis and SeaweedFS to the PostgreSQL
+development configuration. SeaweedFS creates the private bucket at startup. The
+bucket uses its own persistent volume. External S3-compatible storage should use
+a private bucket and scoped credentials. For AWS S3, leave `CV_S3_ENDPOINT_URL`
+unset and use `CV_S3_REGION` and the standard boto3 credential chain.
+
+Run the API, dispatcher, and worker in separate terminals from the project root.
+
+```bash
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+.venv/bin/python -m app.worker dispatch
+.venv/bin/python -m app.worker worker
+```
+
+Use `.venv/bin/python -m app.worker dispatch --once` to deliver one batch and recover
+expired claims. The API commits work in PostgreSQL even during a Redis outage.
+The dispatcher redelivers unclaimed work when Redis returns. See the migration
+and original-file cleanup commands in [CV ingestion persistence](docs/database.md#cv-ingestion-persistence).
+
+### Verify the backend
 
 Run the identity and health tests with
 `python -m pytest -q tests/test_identity.py tests/test_health.py`.
 Run candidate creation and retrieval tests with
 `python -m pytest -q tests/test_candidates.py tests/test_candidate_retrieval.py`.
-Run the pasted CV intake tests with `python -m pytest -q tests/test_cv_ingestion.py`.
+Run the CV unit and HTTP tests with
+`python -m pytest -q tests/test_cv_ingestion.py tests/test_cv_files.py tests/test_cv_processing.py tests/test_cv_documents.py`.
 PostgreSQL service tests are opt-in through `PREPBUDDY_TEST_DATABASE_URL`, pointing
 to an isolated database with all migrations applied; default tests use mocks and
 in-memory SQLite ownership checks.
@@ -1044,3 +1140,8 @@ This provisions a disposable pgvector database, applies migrations, runs tests, 
 cleans up. See [automated database testing](docs/database.md#automated-postgresql-and-api-testing)
 for setup, existing-database configuration, and the boundary between the automated
 HTTP flow and live Auth0 login testing.
+
+Run the complete CV workflow against disposable PostgreSQL, Redis, and SeaweedFS
+with `.venv/bin/python tools/test_ingestion.py`. It exercises the real API,
+dispatcher, and worker with generated credentials and synthetic CVs. See
+[automated CV ingestion testing](docs/database.md#automated-cv-ingestion-testing).

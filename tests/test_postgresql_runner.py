@@ -61,3 +61,30 @@ def test_unavailable_docker_does_not_attempt_database_changes(monkeypatch, capsy
     assert runner.main([]) == 1
     assert calls == [["docker", "info"]]
     assert "Docker with Compose is required" in capsys.readouterr().out
+
+
+def test_ingestion_runner_uses_generated_credentials_and_isolated_ports(monkeypatch, capsys):
+    monkeypatch.setenv("CV_REDIS_URL", "redis://development")
+    monkeypatch.setenv("CV_S3_ENDPOINT_URL", "http://development")
+    monkeypatch.setenv("CV_S3_SECRET_ACCESS_KEY", "development-secret")
+    calls = []
+
+    def run(command, **kwargs):
+        environment = kwargs["env"]
+        calls.append((command, environment.copy()))
+        if "port" in command:
+            port = {"postgres": 55432, "redis": 56379, "storage": 58333}[command[-2]]
+            return CompletedProcess(command, 0, f"127.0.0.1:{port}\n", "")
+        output = environment["CV_S3_SECRET_ACCESS_KEY"] if "pytest" in command else ""
+        return CompletedProcess(command, 0, output, "")
+
+    monkeypatch.setattr(runner.subprocess, "run", run)
+    assert runner.main([], ingestion=True) == 0
+    test_command, test_environment = next((cmd, env) for cmd, env in calls if "pytest" in cmd)
+    assert test_command[-1] == "tests/test_ingestion_integration.py"
+    assert test_environment["PREPBUDDY_TEST_INGESTION"] == "1"
+    assert test_environment["CV_REDIS_URL"] == "redis://127.0.0.1:56379/0"
+    assert test_environment["CV_S3_ENDPOINT_URL"] == "http://127.0.0.1:58333"
+    assert test_environment["CV_S3_SECRET_ACCESS_KEY"] != "development-secret"
+    assert test_environment["CV_S3_SECRET_ACCESS_KEY"] not in capsys.readouterr().out
+    assert calls[-1][0][-2:] == ["down", "--volumes"]

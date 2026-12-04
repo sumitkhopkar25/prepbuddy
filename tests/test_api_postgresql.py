@@ -8,7 +8,8 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
-from threading import Thread
+from pathlib import Path
+from threading import Barrier, Thread
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -16,13 +17,22 @@ import httpx
 import jwt
 import pytest
 import uvicorn
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from cryptography.hazmat.primitives.asymmetric import rsa
-from sqlalchemy import create_engine, delete, select
+from sqlalchemy import create_engine, delete, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.schema import CreateSchema
 
+from app.db.base import Base
 from app.db.enums import DocumentType, ProcessingStatus
-from app.db.models import Candidate, SourceDocument, User
+from app.db.models import Candidate, CVIngestionJob, SourceDocument, User
 from app.identity.auth0 import get_auth0_configuration
+from app.ingestion import CVFailureCode
+from app.ingestion.jobs import DispatchTicket, claim_cv, finish_cv
+from app.ingestion.parsers import CVFormat
 from app.main import create_app
 
 
@@ -204,3 +214,121 @@ def test_pasted_cv_intake_over_http_with_postgresql(api):
             assert document.document_type is DocumentType.CV
             assert document.status is ProcessingStatus.PENDING
             assert document.storage_key is document.original_filename is document.mime_type is None
+            assert session.get(CVIngestionJob, document.id).attempts == 0
+
+
+def test_file_ingestion_and_concurrent_claim_and_retry(api, cv_storage, make_pdf):
+    client, headers, sessions = api
+    upload_path = "/candidates/me/cv/files"
+    documents_path = "/candidates/me/cv/documents"
+    owner_auth, foreign_auth = headers(0), headers(1)
+    for auth in (owner_auth, foreign_auth):
+        assert client.post("/candidates", headers=auth, json={}).status_code == 201
+    assert client.get(documents_path, headers=owner_auth).json()["items"] == []
+
+    raw = make_pdf()
+
+    def upload():
+        return client.post(upload_path, headers=owner_auth, files={
+            "file": ("sample.pdf", raw, CVFormat.PDF.value),
+        })
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = sorted(executor.map(lambda _: upload(), range(2)), key=lambda reply: reply.status_code)
+    accepted, duplicate = results
+    assert accepted.status_code == 202
+    assert duplicate.status_code == 409 and duplicate.json() == {"detail": "CV already submitted"}
+    assert len(cv_storage.content) == 1
+    document_id = UUID(accepted.json()["id"])
+    with sessions() as session:
+        document = session.get(SourceDocument, document_id)
+        assert document.content_hash == sha256(raw).hexdigest()
+        job = session.get(CVIngestionJob, document_id)
+        assert job.attempts == 0 and job.generation == 1
+        with pytest.raises(IntegrityError) as error, session.begin_nested():
+            session.add(CVIngestionJob(document_id=uuid4()))
+            session.flush()
+        assert error.value.orig.diag.constraint_name == "fk_cv_ingestion_jobs_document_id_source_documents"
+
+    ticket = DispatchTicket(document_id, 1, 1)
+    ready = Barrier(2, timeout=5)
+
+    def claim(_):
+        with sessions() as session:
+            ready.wait()
+            return claim_cv(session, ticket, lease_seconds=90) is not None
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert sorted(executor.map(claim, range(2))) == [False, True]
+    with sessions() as session:
+        assert finish_cv(session, ticket, CVFailureCode.INVALID_DOCUMENT)
+    detail_path = f"{documents_path}/{document_id}"
+    assert client.get(detail_path, headers=owner_auth).json()["failure_code"] == "INVALID_DOCUMENT"
+    assert client.get(detail_path, headers=foreign_auth).status_code == 404
+    assert client.post(detail_path + "/retry", headers=foreign_auth).status_code == 404
+    assert client.get(documents_path, headers=foreign_auth).json() == {
+        "items": [], "next_cursor": None,
+    }
+
+    def retry(_):
+        return client.post(detail_path + "/retry", headers=owner_auth).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert sorted(executor.map(retry, range(2))) == [202, 409]
+    with sessions() as session:
+        job = session.get(CVIngestionJob, document_id)
+        assert job.attempts == 0 and job.generation == 2 and job.completed_at is None
+        assert session.get(SourceDocument, document_id).status == ProcessingStatus.PENDING
+        assert not finish_cv(session, ticket, "stale text")
+
+
+def test_cv_job_migration_backfills_only_pending_pastes():
+    url = os.environ.get("PREPBUDDY_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Set PREPBUDDY_TEST_DATABASE_URL to an isolated migrated PostgreSQL database")
+    scripts = ScriptDirectory(str(Path(__file__).resolve().parents[1] / "alembic"))
+    migration = scripts.get_revision("20261201_0003").module
+    engine = create_engine(url, hide_parameters=True)
+    schema = "ingestion_test_" + uuid4().hex
+    try:
+        with engine.connect() as connection, connection.begin() as transaction:
+            connection.execute(CreateSchema(schema))
+            connection.execute(text("SELECT set_config('search_path', :schema, true)"), {"schema": schema})
+            connection.exec_driver_sql(
+                "CREATE TABLE source_documents (id UUID PRIMARY KEY, candidate_id UUID NOT NULL, "
+                "document_type TEXT NOT NULL, status TEXT NOT NULL, storage_key TEXT, "
+                "extracted_text TEXT, content_hash TEXT NOT NULL, created_at TIMESTAMPTZ)"
+            )
+            samples = [
+                ("CV", "PENDING", None, "Synthetic previous CV"),
+                ("CV", "PENDING", None, "   \n\t"),
+                ("CV", "PENDING", None, None),
+                ("CV", "PENDING", "legacy/object", "Synthetic uploaded document"),
+                ("CV", "SUCCEEDED", None, "Synthetic finished CV"),
+                ("JOB_DESCRIPTION", "PENDING", None, "Synthetic job description"),
+            ]
+            rows = [
+                {"id": uuid4(), "candidate": uuid4(), "type": kind, "status": state,
+                 "key": key, "content": content, "hash": sha256((content or "").encode()).hexdigest()}
+                for kind, state, key, content in samples
+            ]
+            connection.execute(text(
+                "INSERT INTO source_documents VALUES "
+                "(:id, :candidate, :type, :status, :key, :content, :hash, CURRENT_TIMESTAMP)"
+            ), rows)
+            with Operations.context(MigrationContext.configure(
+                connection, opts={"target_metadata": Base.metadata},
+            )):
+                migration.upgrade()
+                assert connection.execute(text(
+                    "SELECT document_id, generation, attempts FROM cv_ingestion_jobs"
+                )).all() == [(rows[0]["id"], 1, 0)]
+                assert dict(connection.execute(text(
+                    "SELECT id, content_hash FROM source_documents"
+                )).tuples().all()) == {row["id"]: row["hash"] for row in rows}
+                with pytest.raises(RuntimeError, match="forward-only"):
+                    migration.downgrade()
+            assert connection.scalar(text("SELECT count(*) FROM source_documents")) == len(rows)
+            transaction.rollback()
+    finally:
+        engine.dispose()

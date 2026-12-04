@@ -6,6 +6,7 @@ EXPECTED_TABLES = {
     "candidates",
     "candidate_target_roles",
     "source_documents",
+    "cv_ingestion_jobs",
     "extraction_runs",
     "taxonomy_skills",
     "taxonomy_occupations",
