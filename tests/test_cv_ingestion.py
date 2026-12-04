@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.candidates import CandidateNotFound
 from app.db.base import Base
 from app.db.enums import DocumentType, ProcessingStatus
-from app.db.models import Candidate, SourceDocument, User
+from app.db.models import Candidate, CVIngestionJob, SourceDocument, User
 from app.identity import dependencies as identity_dependencies
 from app.identity.dependencies import get_current_principal, get_current_user, get_token_validator
 from app.identity.service import AuthenticatedPrincipal, LocalUser, UnconfiguredTokenValidator
@@ -79,6 +79,7 @@ def test_submission_returns_only_detached_receipt(client, dedicated_session):
     assert document.document_type == DocumentType.CV
     assert document.status == ProcessingStatus.PENDING
     assert document.extracted_text == CV_TEXT
+    assert isinstance(document.cv_job, CVIngestionJob)
     assert document.content_hash == sha256(CV_TEXT.encode("utf-8")).hexdigest()
     assert document.storage_key is document.original_filename is document.mime_type is None
 
@@ -240,7 +241,10 @@ def test_real_service_stores_identical_text_for_independent_owners():
         with engine.begin() as connection:
             connection.exec_driver_sql("PRAGMA foreign_keys=ON")
             Base.metadata.create_all(
-                connection, tables=[User.__table__, Candidate.__table__, SourceDocument.__table__],
+                connection, tables=[
+                    User.__table__, Candidate.__table__, SourceDocument.__table__,
+                    CVIngestionJob.__table__,
+                ],
             )
         with Session(engine, expire_on_commit=False) as session:
             users = [User(auth_provider_subject=f"cv-test-{index}") for index in range(3)]
@@ -260,6 +264,8 @@ def test_real_service_stores_identical_text_for_independent_owners():
             documents = session.scalars(select(SourceDocument)).all()
             assert {document.id: document.candidate_id for document in documents} == document_owners
             assert len(documents) == 2
+            jobs = session.scalars(select(CVIngestionJob)).all()
+            assert {job.document_id for job in jobs} == set(document_owners)
             for document in documents:
                 assert document.extracted_text == CV_TEXT
                 assert document.content_hash == sha256(CV_TEXT.encode("utf-8")).hexdigest()

@@ -1,7 +1,7 @@
 # PrepBuddy architecture reference
 
 **Status:** Accepted for MVP  
-**Last updated:** 30 November 2026
+**Last updated:** 1 December 2026
 
 This document records the agreed technical design for PrepBuddy. It is the main reference for
 implementation decisions. Product behavior and examples remain in the project README, while
@@ -118,11 +118,19 @@ Candidate listing and authorization queries for profile and job resources remain
 Accepts CVs and job descriptions, stores original documents, extracts text, detects duplicates,
 and coordinates processing jobs.
 
-`POST /candidates/me/cv` implements pasted CV intake. It uses the authenticated user's
-candidate lookup and stores normalized text as a `PENDING` source document. The database
-enforces content uniqueness per candidate and document type. The current intake records
-evidence for later processing. File upload, object storage, and asynchronous extraction
-remain planned. See the [API contract](../README.md#backend-api).
+CV ingestion accepts canonical pasted text or a structurally validated PDF or DOCX from
+the authenticated user's candidate. It stores original files with opaque keys in a private
+S3-compatible bucket and commits each source document and job in one PostgreSQL transaction.
+The database enforces content uniqueness per candidate and document type using canonical
+pasted text or original file bytes.
+
+The dispatcher publishes identifier-only messages to a Redis sorted set. The worker claims
+each attempt in PostgreSQL before doing slow work. Generation and attempt numbers fence
+duplicate deliveries and stale completion, while expiring leases and bounded backoff recover
+interrupted work. PDF and DOCX validation and extraction use a bounded subprocess with a
+restricted environment. The API provides owned status, completed text, and explicit retry.
+Candidate-profile generation remains the next workflow step. See the
+[API contract](../README.md#cv-ingestion) and [persistence design](database.md#cv-ingestion-persistence).
 
 ### Profiles
 
@@ -205,6 +213,8 @@ is strong enough to propose a plan change. The LLM may then explain the result i
 
 Processing takes place in background jobs. The UI displays durable states such as `PENDING`,
 `PROCESSING`, `SUCCEEDED`, and `FAILED` and allows failed work to be retried safely.
+The implemented CV API covers original-file storage and text extraction, with `SUCCEEDED`
+marking text ready for the following profile-generation steps.
 
 ## 8. Dynamic clustering
 

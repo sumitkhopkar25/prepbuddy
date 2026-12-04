@@ -3,14 +3,23 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, Query, Request
 
 from app.candidates.dependencies import create_owned_candidate, get_owned_candidate
 from app.candidates.schemas import CandidateCreate, CandidateResponse
 from app.identity.dependencies import get_current_user
 from app.identity.service import LocalUser
-from app.ingestion.dependencies import CVSubmissionRoute, submit_owned_cv
-from app.ingestion.schemas import CVReceipt, CVSubmission
+from app.ingestion.dependencies import (
+    CVSubmissionRoute,
+    get_owned_cv,
+    list_owned_cvs,
+    retry_owned_cv,
+    submit_owned_cv,
+    upload_owned_cv,
+)
+from app.ingestion.schemas import CVDocumentDetail, CVDocumentPage, CVReceipt, CVSubmission
+
+User = Annotated[LocalUser, Depends(get_current_user)]
 
 
 def create_app() -> FastAPI:
@@ -43,15 +52,44 @@ def create_app() -> FastAPI:
         """Return the authenticated user's candidate baseline."""
         return get_owned_candidate(UUID(user.id))
 
-    cv_routes = APIRouter(route_class=CVSubmissionRoute)
+    cv_routes = APIRouter(prefix="/candidates/me/cv", route_class=CVSubmissionRoute)
 
-    @cv_routes.post("/candidates/me/cv", status_code=202, response_model=CVReceipt)
-    def submit_cv(
-        data: CVSubmission,
-        user: Annotated[LocalUser, Depends(get_current_user)],
-    ) -> CVReceipt:
+    @cv_routes.post("", status_code=202, response_model=CVReceipt)
+    def submit_cv(data: CVSubmission, user: User) -> CVReceipt:
         """Store pasted CV evidence for the authenticated user's candidate."""
         return submit_owned_cv(UUID(user.id), data)
+
+    @cv_routes.post(
+        "/files", status_code=202, response_model=CVReceipt,
+        openapi_extra={"requestBody": {"required": True, "content": {
+            "multipart/form-data": {"schema": {
+                "type": "object", "required": ["file"],
+                "properties": {"file": {"type": "string", "format": "binary"}},
+            }},
+        }}},
+    )
+    async def upload_cv(request: Request, user: User) -> CVReceipt:
+        """Store a PDF or DOCX original for background text extraction."""
+        return await upload_owned_cv(UUID(user.id), request)
+
+    @cv_routes.get("/documents", response_model=CVDocumentPage)
+    def list_cvs(
+        user: User,
+        limit: Annotated[int, Query(ge=1, le=100)] = 20,
+        cursor: UUID | None = None,
+    ) -> CVDocumentPage:
+        """List the candidate's CVs from newest to oldest."""
+        return list_owned_cvs(UUID(user.id), limit, cursor)
+
+    @cv_routes.get("/documents/{document_id}", response_model=CVDocumentDetail)
+    def cv_detail(document_id: UUID, user: User) -> CVDocumentDetail:
+        """Return owned CV metadata and completed extraction text."""
+        return get_owned_cv(UUID(user.id), document_id)
+
+    @cv_routes.post("/documents/{document_id}/retry", status_code=202, response_model=CVReceipt)
+    def retry_cv(document_id: UUID, user: User) -> CVReceipt:
+        """Start a new processing generation for an owned failed CV."""
+        return retry_owned_cv(UUID(user.id), document_id)
 
     application.include_router(cv_routes)
     return application

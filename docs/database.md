@@ -21,7 +21,7 @@ embeddings. The schema is implemented with SQLAlchemy 2.x and managed by Alembic
 | --- | --- |
 | Identity | `users`, `candidates`, `candidate_target_roles` |
 | Taxonomy | `taxonomy_occupations`, `taxonomy_skills`, `taxonomy_occupation_skills`, `skill_aliases` |
-| Source and provenance | `source_documents`, `extraction_runs`, `evidence_references`, `user_corrections` |
+| Source and provenance | `source_documents`, `cv_ingestion_jobs`, `extraction_runs`, `evidence_references`, `user_corrections` |
 | Candidate profile | `candidate_profile_versions`, `candidate_skills` |
 | Job profiles | `job_descriptions`, `job_profile_versions`, profile detail tables |
 | Clustering | `clustering_runs`, `clusters`, `cluster_versions`, `cluster_memberships`, `cluster_skill_summaries` |
@@ -52,6 +52,46 @@ delete, merge, or reassign records. Resolve duplicates deliberately before retry
 the check does not output user IDs or candidate contents. Downgrading to
 `20260830_0001` removes only the new unique constraint and preserves candidate data
 and the existing ownership index. Keep the initial migration unchanged.
+
+## CV ingestion persistence
+
+Migration `20261201_0003` adds `cv_ingestion_jobs`, a cascading one-to-one
+foreign key from the job to its source document, and indexes for dispatch, lease
+recovery, recent-document listing, and original-file lookup. It creates a job
+for each valid pending pasted CV while preserving source IDs, statuses, and
+hashes. Stop the previous API version before applying the migration so all new
+submissions use durable processing. Apply the migration before starting the API,
+dispatcher, and worker. The migration is forward-only because the job rows
+contain recovery state for accepted CVs.
+
+Each acceptance commits a `PENDING` source document and available job together.
+File uploads stage the document in that transaction and put the original into a
+private bucket before commit. PostgreSQL uniqueness arbitrates duplicate
+submissions before the second object write. An advisory transaction lock
+coordinates object writes and cleanup for a key. After a failed commit,
+cleanup checks for a committed reference before deleting. Ambiguous writes and
+crashes can leave older unreferenced objects for reconciliation.
+
+Run the bounded reconciler from the project root with the worker's database and
+object-storage configuration.
+
+```bash
+.venv/bin/python -m app.worker reconcile
+```
+
+It checks one page of up to 100 keys under `cv/originals/`, limits deletion to
+unreferenced app-generated keys at least one hour old, and reports `deleted` and
+`next_cursor` as JSON. Pass a non-null cursor with `--cursor` to check the next
+page. Use a private bucket dedicated to PrepBuddy originals.
+
+PostgreSQL controls dispatch timing, attempts, leases, completion, and safe
+failure codes. A dispatch reservation commits before publication to Redis. An
+unclaimed ticket is eligible to dispatch again after 15 seconds by default. A
+worker claims a job for 90 seconds by default and commits the claim before
+reading file contents. A completion requires the active generation, attempt,
+and lease. Expired claims share the three-attempt transient recovery policy.
+Explicit retry increments the generation and resets the attempt count. The
+document's status and final text commit with the corresponding job transition.
 
 ## Local setup
 
@@ -125,7 +165,8 @@ Pass pytest arguments to select tests, for example:
 `tests/test_api_postgresql.py` starts a real loopback Uvicorn server and exercises
 HTTP authentication, persistent local-user resolution, missing candidate state,
 candidate creation and retrieval, pasted CV intake, duplicate rejection under
-concurrent requests, input validation, and two-user ownership isolation. It verifies
+concurrent requests, uploaded CV and job persistence, concurrent claims and
+explicit retries, input validation, and two-user ownership isolation. It verifies
 committed data through independent PostgreSQL sessions and removes its generated
 test users, candidates, and CV documents afterward.
 JWT signatures and claims use the production validator with generated RSA keys;
@@ -153,3 +194,20 @@ Use a database dedicated to automated tests: migrations change its schema and th
 HTTP flow commits generated rows before cleanup. Existing service and constraint
 tests use rollback transactions. The disposable runner handles this configuration
 automatically and is the preferred local command.
+
+## Automated CV ingestion testing
+
+With Docker and development dependencies available, run the disposable
+integration suite from the repository root.
+
+```bash
+.venv/bin/python tools/test_ingestion.py
+```
+
+The runner reuses the PostgreSQL setup and adds Redis and private SeaweedFS
+storage on automatically allocated loopback ports. It generates storage
+credentials and applies migrations to the disposable database. The opt-in tests
+start real API, dispatcher, and worker processes and use generated JWTs and
+synthetic files. They cover upload-to-text processing, two-user isolation,
+private originals, explicit retry, Redis connection loss, and worker lease
+recovery. Cleanup removes only the per-run containers, network, and storage.

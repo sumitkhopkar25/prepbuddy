@@ -19,10 +19,11 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 from app.db.enums import (
@@ -123,10 +124,50 @@ class SourceDocument(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         server_default=ProcessingStatus.PENDING.value,
     )
     error_message: Mapped[str | None] = mapped_column(Text)
+    cv_job: Mapped[CVIngestionJob | None] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True,
+    )
 
     __table_args__ = (
         UniqueConstraint("candidate_id", "document_type", "content_hash"),
         Index("ix_source_documents_candidate_status", "candidate_id", "status"),
+        Index(
+            "ix_source_documents_candidate_recent", "candidate_id", "document_type", "created_at", "id",
+        ),
+        Index("ix_source_documents_storage_key", "storage_key"),
+    )
+
+
+class CVIngestionJob(Base):
+    __tablename__ = "cv_ingestion_jobs"
+
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("source_documents.id", ondelete="CASCADE"), primary_key=True,
+    )
+    generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(),
+    )
+    dispatch_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(),
+    )
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failure_code: Mapped[str | None] = mapped_column(String(40))
+
+    __table_args__ = (
+        CheckConstraint("generation > 0 AND attempts >= 0", name="attempts_valid"),
+        CheckConstraint("completed_at IS NULL OR lease_expires_at IS NULL", name="lease_active"),
+        CheckConstraint("dispatch_at >= available_at", name="dispatch_after_availability"),
+        Index(
+            "ix_cv_ingestion_jobs_dispatch", "dispatch_at", "document_id",
+            postgresql_where=text("completed_at IS NULL AND lease_expires_at IS NULL"),
+        ),
+        Index(
+            "ix_cv_ingestion_jobs_lease", "lease_expires_at", "document_id",
+            postgresql_where=text("lease_expires_at IS NOT NULL"),
+        ),
     )
 
 

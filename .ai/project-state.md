@@ -1,6 +1,6 @@
 # Project state
 
-Last reviewed: 2026-11-30.
+Last reviewed: 2026-12-01.
 
 ## Present in the repository
 
@@ -40,34 +40,55 @@ Last reviewed: 2026-11-30.
   for persistence/configuration failures. Retained soft-deleted rows remain
   retrievable; deletion/restoration behavior is still planned. Tests:
   `tests/test_candidate_retrieval.py`, including in-memory SQLite ownership isolation.
-- Authenticated pasted CV intake: `POST /candidates/me/cv` in `app/main.py` and
-  `app/ingestion/` commits normalized text to the user's candidate as a `PENDING`
-  source document and returns a detached 202 receipt. The existing per-candidate
-  content constraint rejects duplicate CVs with 409. Errors omit submitted text.
-  Tests are in `tests/test_cv_ingestion.py` and `tests/test_api_postgresql.py`.
-- Local service configuration: `compose.yaml` and the Git-ignored `.env`.
+- Authenticated CV ingestion accepts pasted text and PDF or DOCX uploads.
+  Acceptance commits a `PENDING` source document and durable PostgreSQL job.
+  Files use private S3-compatible storage and retain their original bytes.
+  Pasted text keeps its canonical hash and receipt contract. The candidate can
+  list CVs, read status and extracted text, and retry failed processing.
+  See the [API contract](../README.md#cv-ingestion).
+- The dispatcher and worker in `app/worker.py` deliver identifier-only Redis
+  tickets, limit parser resources, and recover expired claims with bounded
+  retries. Migration `20261201_0003` adds the job table and backfills valid
+  pending pasted CVs. See [CV ingestion persistence](../docs/database.md#cv-ingestion-persistence).
+- Local service configuration uses `compose.yaml`, opt-in
+  `compose.ingestion.yaml`, and the Git-ignored `.env`.
 - Database credentials are required from environment configuration; Docker's
   PostgreSQL port is published only on host loopback. See `docs/database.md`.
 - Disposable PostgreSQL test runner: `tools/test_postgresql.py` and
   `compose.test.yaml` provision an isolated pgvector database, apply migrations,
   enable the PostgreSQL tests, and remove the test container/network afterward.
-- Automated backend HTTP flow: `tests/test_api_postgresql.py` runs a real Uvicorn
-  server with production JWT validation and committed PostgreSQL persistence.
-  Only the external JWKS transport is replaced with generated signing keys.
-  Two users exercise onboarding, retrieval, pasted CV intake, validation, and
-  ownership isolation.
+- `tests/test_api_postgresql.py` uses real HTTP and PostgreSQL for identity,
+  candidate ownership, CV intake, and concurrent claims and retries. The
+  disposable ingestion runner `tools/test_ingestion.py` also exercises real
+  dispatch, extraction, private object access, and recovery. Both use generated
+  signing keys for the Auth0 JWKS transport.
 
 ## Planned work
 
-The API skeleton, Auth0 backend verification, authenticated candidate creation,
-current-candidate retrieval, and pasted CV intake are implemented.
-Live tenant configuration/testing, frontend login/session integration, candidate
-listing, CV file upload and extraction, profile generation, target-role selection,
-and broader resource authorization remain planned.
-Database readiness checks,
-broader backend configuration, the Next.js frontend, background processing, and
-preparation workflows also remain planned. Follow the
-implementation order in `docs/architecture.md` when selecting the next milestone.
+CV ingestion completes the source-text portion of candidate onboarding.
+Candidate-profile generation and review, target-role selection, and job-description
+processing are the next workflow milestones. Live tenant configuration and login
+testing, frontend and session integration, candidate listing, database readiness,
+and preparation workflows also remain planned. Follow the implementation order in
+`docs/architecture.md` when selecting the next milestone.
+
+## Durable CV ingestion validation — 2026-12-01
+
+- The default suite passed with 204 tests and 15 service-dependent skips. The
+  focused CV and liveness suite passed. Both runs reported the existing
+  Starlette test-client deprecation warnings.
+- The full suite passed all 219 tests against disposable PostgreSQL 16 with
+  pgvector, Redis 7, and SeaweedFS 4.55. A fresh database applied all Alembic
+  revisions. The real-process flow verified private PDF and DOCX uploads,
+  extracted text, two-user isolation, explicit retry, Redis connection loss,
+  and recovery after worker termination.
+- Both Docker runners stopped at preflight because Docker Desktop's Linux
+  engine was unavailable. The passing service-backed run used temporary
+  standalone processes on loopback. The development and test Compose
+  configurations both passed Compose validation. Docker startup and cleanup
+  remain unverified.
+- Editable installation, Ruff, dependency checks, the advisor required-file
+  check, and `git diff --check` passed. Alembic also generated upgrade SQL offline.
 
 ## Pasted CV intake validation — 2026-11-30
 
