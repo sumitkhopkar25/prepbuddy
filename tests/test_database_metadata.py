@@ -8,6 +8,7 @@ EXPECTED_TABLES = {
     "source_documents",
     "cv_ingestion_jobs",
     "extraction_runs",
+    "profile_extraction_jobs",
     "taxonomy_skills",
     "taxonomy_occupations",
     "taxonomy_occupation_skills",

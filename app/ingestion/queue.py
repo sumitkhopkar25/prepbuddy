@@ -19,37 +19,48 @@ class CVQueue(Protocol):
     def publish(self, tickets: list[DispatchTicket]) -> None: ...
 
 
-class RedisCVQueue:
-    def __init__(self, url: str) -> None:
+class RedisTicketQueue:
+    def __init__(self, url: str, key: str) -> None:
+        self.key = key
         self.client = Redis.from_url(
             url, socket_connect_timeout=3, socket_timeout=5, retry=Retry(NoBackoff(), 0),
             decode_responses=True,
         )
 
-    def publish(self, tickets: list[DispatchTicket]) -> None:
+    def publish_members(self, members: list[str]) -> None:
         timestamp = time()
-        members = {
-            f"{ticket.document_id.hex}:{ticket.generation}:{ticket.attempt}": timestamp
-            for ticket in tickets
-        }
         # Repeated dispatch of a still-queued attempt occupies just one slot.
-        self.client.zadd(QUEUE_KEY, members, nx=True)
+        self.client.zadd(self.key, dict.fromkeys(members, timestamp), nx=True)
 
-    def receive(self) -> DispatchTicket | None:
-        item = self.client.bzpopmin(QUEUE_KEY, timeout=2)
+    def receive_member(self) -> str | None:
+        item = self.client.bzpopmin(self.key, timeout=2)
         if item is None:
             return None
+        member = item[1]
+        return member.decode("ascii") if isinstance(member, bytes) else member
+
+    def close(self) -> None:
+        self.client.close()
+
+
+class RedisCVQueue(RedisTicketQueue):
+    def __init__(self, url: str) -> None:
+        super().__init__(url, QUEUE_KEY)
+
+    def publish(self, tickets: list[DispatchTicket]) -> None:
+        self.publish_members([
+            f"{ticket.document_id.hex}:{ticket.generation}:{ticket.attempt}" for ticket in tickets
+        ])
+
+    def receive(self) -> DispatchTicket | None:
         try:
-            member = item[1]
-            if isinstance(member, bytes):
-                member = member.decode("ascii")
+            member = self.receive_member()
+            if member is None:
+                return None
             document_id, generation, attempt = member.split(":")
             return DispatchTicket(UUID(hex=document_id), int(generation), int(attempt))
         except ValueError:
             return None
-
-    def close(self) -> None:
-        self.client.close()
 
 
 def dispatch_once(

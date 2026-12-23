@@ -18,6 +18,7 @@ from app.ingestion.dependencies import (
     upload_owned_cv,
 )
 from app.ingestion.schemas import CVDocumentDetail, CVDocumentPage, CVReceipt, CVSubmission
+from app.profiles.routes import router as profile_routes
 
 User = Annotated[LocalUser, Depends(get_current_user)]
 
@@ -92,6 +93,7 @@ def create_app() -> FastAPI:
         return retry_owned_cv(UUID(user.id), document_id)
 
     application.include_router(cv_routes)
+    application.include_router(profile_routes)
     return application
 
 

@@ -186,6 +186,8 @@ class ExtractionRun(Base, UUIDPrimaryKeyMixin):
     model_name: Mapped[str | None] = mapped_column(String(200))
     prompt_version: Mapped[str] = mapped_column(String(50), nullable=False)
     schema_version: Mapped[str] = mapped_column(String(50), nullable=False)
+    profile_revision: Mapped[str | None] = mapped_column(String(64))
+    authorized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     raw_output: Mapped[dict | None] = mapped_column(JSONB)
     error_message: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime] = mapped_column(
@@ -194,6 +196,7 @@ class ExtractionRun(Base, UUIDPrimaryKeyMixin):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
+        UniqueConstraint("source_document_id", "profile_revision"),
         Index("ix_extraction_runs_document_started", "source_document_id", "started_at"),
     )
 
@@ -277,6 +280,11 @@ class CandidateProfileVersion(Base, UUIDPrimaryKeyMixin):
     extraction_run_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("extraction_runs.id", ondelete="SET NULL")
     )
+    reviewed_draft_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("candidate_profile_versions.id", ondelete="SET NULL"),
+        unique=True,
+    )
+    confirmation_hash: Mapped[str | None] = mapped_column(String(64))
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     current_role: Mapped[str | None] = mapped_column(String(200))
     experience_years: Mapped[Decimal | None] = mapped_column(Numeric(4, 1))
@@ -310,6 +318,39 @@ class CandidateProfileVersion(Base, UUIDPrimaryKeyMixin):
             "candidate_id",
             unique=True,
             postgresql_where=text("is_active"),
+        ),
+    )
+
+
+class ProfileExtractionJob(Base):
+    __tablename__ = "profile_extraction_jobs"
+
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("extraction_runs.id", ondelete="CASCADE"), primary_key=True,
+    )
+    draft_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("candidate_profile_versions.id", ondelete="SET NULL"),
+        unique=True,
+    )
+    generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    dispatch_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failure_code: Mapped[str | None] = mapped_column(String(40))
+
+    __table_args__ = (
+        CheckConstraint("generation > 0 AND attempts >= 0", name="attempts_valid"),
+        CheckConstraint("completed_at IS NULL OR lease_expires_at IS NULL", name="lease_active"),
+        CheckConstraint("dispatch_at >= available_at", name="dispatch_after_availability"),
+        Index(
+            "ix_profile_extraction_jobs_dispatch", "dispatch_at", "run_id",
+            postgresql_where=text("completed_at IS NULL AND lease_expires_at IS NULL"),
+        ),
+        Index(
+            "ix_profile_extraction_jobs_lease", "lease_expires_at", "run_id",
+            postgresql_where=text("lease_expires_at IS NOT NULL"),
         ),
     )
 

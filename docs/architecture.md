@@ -1,7 +1,7 @@
 # PrepBuddy architecture reference
 
 **Status:** Accepted for MVP  
-**Last updated:** 1 December 2026
+**Last updated:** 16 December 2026
 
 This document records the agreed technical design for PrepBuddy. It is the main reference for
 implementation decisions. Product behavior and examples remain in the project README, while
@@ -33,6 +33,13 @@ The four central domain concepts are:
 - Keep live market signals separate from the active preparation plan.
 - Make important recommendations explainable using their source evidence.
 - Treat CVs and other personal information as sensitive data from the beginning.
+
+### Architecture conformance
+
+Implement the accepted architecture in this document. A concrete blocker that
+makes the proposed approach infeasible is the basis for an exception. Record the
+blocker, supporting evidence, and smallest necessary change in the decision log.
+Update this reference when the accepted design changes. [Architectural decisions](../.ai/decisions.md)
 
 ## 3. System overview
 
@@ -111,7 +118,8 @@ candidate response with HTTP 200 or a generic HTTP 404 when no owned row exists.
 It uses the same lazy dedicated-session and detached-response boundary, with generic
 HTTP 503 errors for unexpected persistence/configuration failures. Retrieval includes
 retained soft-deleted rows as stored; deletion/restoration behavior remains planned.
-Candidate listing and authorization queries for profile and job resources remain planned.
+Profiles resolve ownership through the same candidate boundary. Candidate listing and job resource
+authorization remain planned.
 
 ### Ingestion
 
@@ -129,13 +137,27 @@ each attempt in PostgreSQL before doing slow work. Generation and attempt number
 duplicate deliveries and stale completion, while expiring leases and bounded backoff recover
 interrupted work. PDF and DOCX validation and extraction use a bounded subprocess with a
 restricted environment. The API provides owned status, completed text, and explicit retry.
-Candidate-profile generation remains the next workflow step. See the
+Completed CV text becomes input to the profile workflow. See the
 [API contract](../README.md#cv-ingestion) and [persistence design](database.md#cv-ingestion-persistence).
 
 ### Profiles
 
-Creates and versions candidate and job profiles. It also records confidence, extraction metadata,
-user corrections, and evidence references.
+Creates and versions candidate profiles through a provider-neutral extraction worker.
+The worker uses a separate Redis key and durable PostgreSQL jobs so a model retry
+can reuse already-extracted CV text. The versioned extractor validates structured
+claims and requires a matching phrase in a unique CV excerpt. Experience requires
+an explicit matching duration. The worker atomically saves the supported claims
+and their references in an inactive draft.
+Explicit candidate confirmation allocates a separate snapshot and records corrections.
+A per-candidate transaction lock serializes version allocation and active-profile changes.
+Job-profile extraction remains planned. See the
+[API](../README.md#candidate-profile-onboarding) and [persistence](database.md#candidate-profile-persistence).
+
+The Next.js onboarding app uses an Auth0 server session and a same-origin route
+handler that forwards an access token to the FastAPI ownership boundary. The
+browser can submit and select CVs, monitor jobs, edit drafts, and view confirmed
+versions. The browser flow renders active profile content while drafts are being
+prepared. See [browser setup](authentication.md#6-configure-the-nextjs-browser-app).
 
 ### Taxonomy
 
@@ -192,7 +214,7 @@ is strong enough to propose a plan change. The LLM may then explain the result i
 1. Validate and store the original CV securely.
 2. Extract its text.
 3. Create a schema-validated candidate profile with an LLM.
-4. Normalize occupations and skills against the taxonomy.
+4. Normalize skill labels for review and deduplication. Map to the taxonomy in a later milestone.
 5. Attach extracted facts to supporting source excerpts.
 6. Ask the user to confirm or correct the profile.
 7. Activate the confirmed candidate-profile version.
@@ -213,8 +235,9 @@ is strong enough to propose a plan change. The LLM may then explain the result i
 
 Processing takes place in background jobs. The UI displays durable states such as `PENDING`,
 `PROCESSING`, `SUCCEEDED`, and `FAILED` and allows failed work to be retried safely.
-The implemented CV API covers original-file storage and text extraction, with `SUCCEEDED`
-marking text ready for the following profile-generation steps.
+The CV API marks text ready with `SUCCEEDED`. Profile generation and activation
+have separate states. The target-role evaluation and baseline roadmap in step 8
+remain planned.
 
 ## 8. Dynamic clustering
 
@@ -352,6 +375,13 @@ The MVP has four deployable runtime components:
 The API and worker should be independently scalable. Microservices are not planned for the MVP;
 a module should be extracted only when operational scale or team ownership provides a concrete
 reason.
+
+The web app accepts CV uploads through its authenticated, same-origin API route.
+The Next.js session proxy excludes that route so the upload reaches the handler
+without body truncation. The handler checks the server session and request origin.
+The browser accepts files up to 4 MiB on the default Vercel request limit and
+up to 10 MiB locally or with Vercel's larger Node.js request bodies enabled.
+See the [Vercel request size settings](https://vercel.com/docs/functions/limitations#request-body-size).
 
 ## 15. MVP implementation order
 

@@ -1,0 +1,75 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #23281e;
+  --color-muted: #565e50;
+  --color-green: #304d36;
+  --color-line: #dce1d4;
+  --color-paper: #fffefa;
+  --color-wash: #eff3ea;
+  --font-serif: Georgia, serif;
+}
+
+@layer base {
+  :root { color-scheme: light; }
+  body { @apply bg-[#f7f7ef] font-sans text-ink leading-normal; }
+  a { @apply text-green underline underline-offset-[.2em] hover:decoration-2; }
+  p { @apply my-4; }
+  h1, h2 { @apply mb-3.5 font-serif font-medium leading-[1.08]; }
+  h1 { @apply text-[clamp(2.4rem,7vw,4.1rem)] tracking-[-.055em]; }
+  h2 { @apply text-[1.65rem] tracking-[-.025em]; }
+  label { @apply mb-[.7em] block font-[650]; }
+  textarea, input:not([type="checkbox"]):not([type="file"]) {
+    @apply mt-[.35em] mb-[.8em] block w-full rounded-md border border-[#aeb8a9] bg-white px-[.7em] py-[.6em];
+  }
+  textarea { @apply resize-y; }
+  :focus-visible { outline: 3px solid #a97027; outline-offset: 3px; }
+}
+
+@layer components {
+  .shell { @apply mx-auto max-w-[1120px] px-[clamp(16px,5vw,48px)] pb-18; }
+  .top { @apply flex flex-wrap items-center justify-between gap-3 border-b border-line py-5; }
+  .wordmark { @apply text-xl font-extrabold tracking-[-.05em] text-ink no-underline; }
+  .wordmark span { @apply text-[#44634d]; }
+  nav { @apply flex gap-[clamp(12px,4vw,24px)] text-[.9rem]; }
+  .intro { @apply mt-8 mb-8 max-w-[680px] min-[761px]:mt-13; }
+  .intro > p { @apply max-w-[55ch] text-muted; }
+  .intro > a:not(.button) { @apply mb-3 inline-block; }
+  .eyebrow { @apply text-[.74rem] font-[750] tracking-[.11em] text-green uppercase; }
+  .intro > .eyebrow { @apply text-green; }
+  .columns { @apply grid grid-cols-1 items-start gap-5 min-[761px]:grid-cols-2; }
+  .panel { @apply rounded-2xl border border-line bg-paper p-[clamp(18px,4vw,30px)]; }
+  button, .button {
+    @apply inline-block cursor-pointer rounded-lg border border-green bg-green px-[.9em]
+      py-[.65em] text-center font-[650] text-white no-underline;
+  }
+  button:hover:not(:disabled), .button:hover { @apply brightness-[1.14]; }
+  button:disabled { @apply cursor-default opacity-50; }
+  .secondary { @apply bg-paper text-green; }
+  form > button + button { @apply ml-[.5em]; }
+  .upload, .detail { @apply mt-5 border-t border-line pt-5; }
+  .detail:empty { @apply hidden; }
+  .help, small { @apply text-[.88rem] text-muted; }
+  .error { @apply my-4 rounded-lg border border-[#be805e] bg-[#fff3e8] px-3.5 py-2.5 text-[#692e17]; }
+  .error p { @apply my-0; }
+  .error a { @apply mt-1 inline-block; }
+  .records { @apply mb-[.7em] list-none p-0; }
+  .records li + li { @apply mt-2; }
+  .record {
+    @apply flex w-full items-center justify-between gap-[.75em] rounded-lg border border-line
+      bg-paper px-[.85em] py-[.65em] text-left font-semibold text-ink no-underline wrap-anywhere;
+  }
+  .record:hover, .record[aria-pressed="true"] { @apply border-[#9faf97] bg-wash; }
+  .record small { @apply block font-[450]; }
+  .status { @apply shrink-0 rounded-[5px] bg-wash px-[.5em] py-[.15em] text-[.76rem] text-green; }
+  .active-summary { @apply mb-[18px] flex items-center justify-between gap-3 rounded-xl border border-line bg-wash px-[18px] py-3.5; }
+  .active-summary p { @apply mt-[.2em] mb-0; }
+  .checkbox { @apply flex items-baseline gap-2; }
+  .progress { @apply mt-2.5 flex items-center gap-2; }
+  .fields > div { @apply border-t border-line py-[.65em]; }
+  .fields dt { @apply font-[650]; }
+  .fields dd { @apply mt-[.2em] wrap-anywhere; }
+  .evidence figure { @apply mb-3 border-l-[3px] border-[#a8b7a0] bg-wash px-3.5 py-3; }
+  .evidence figcaption { @apply text-[.86rem] font-bold; }
+  .evidence blockquote { @apply mt-[.35em] whitespace-pre-wrap wrap-anywhere; }
+}

@@ -1,6 +1,9 @@
 # Working on PrepBuddy
 
 - Read `README.md` for product scope and `docs/architecture.md` for the accepted design.
+- Follow the accepted architecture unless a concrete blocker makes the proposed
+  approach infeasible. Record the blocker and the necessary change in
+  `.ai/decisions.md`. See [architecture conformance](docs/architecture.md#architecture-conformance).
 - Consult `docs/database.md` before changing persistence or migrations.
 - Keep `.ai/project-state.md` current when implementation status changes and record
   architectural decisions in `.ai/decisions.md` with links to supporting documentation.

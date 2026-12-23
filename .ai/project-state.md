@@ -1,6 +1,6 @@
 # Project state
 
-Last reviewed: 2026-12-01.
+Last reviewed: 2026-12-23.
 
 ## Present in the repository
 
@@ -45,11 +45,22 @@ Last reviewed: 2026-12-01.
   Files use private S3-compatible storage and retain their original bytes.
   Pasted text keeps its canonical hash and receipt contract. The candidate can
   list CVs, read status and extracted text, and retry failed processing.
-  See the [API contract](../README.md#cv-ingestion).
+  See the [API contract](../README.md#cv-ingestion) and the
+  [archived ingestion plan](history/2026-12-01-cv-ingestion/next-step.md).
 - The dispatcher and worker in `app/worker.py` deliver identifier-only Redis
   tickets, limit parser resources, and recover expired claims with bounded
   retries. Migration `20261201_0003` adds the job table and backfills valid
   pending pasted CVs. See [CV ingestion persistence](../docs/database.md#cv-ingestion-persistence).
+- Candidate profile onboarding generates an owned evidence-backed draft from a
+  completed CV after explicit processing authorization. A separate profile worker
+  uses the shared dispatcher, its own Redis key, and durable PostgreSQL state.
+  Migration `20261214_0004` adds extraction revision identity, job state, and
+  confirmation lineage. The API supports generation, resume and retry, version
+  history, stale-checked confirmation, and active profile retrieval.
+  See [candidate profile onboarding](../README.md#candidate-profile-onboarding).
+- The Next.js and Tailwind app supports Auth0 server sessions, CV paste and upload, background
+  status, draft and evidence review, corrections, confirmation, and version history.
+  See the [browser setup](../docs/authentication.md#6-configure-the-nextjs-browser-app).
 - Local service configuration uses `compose.yaml`, opt-in
   `compose.ingestion.yaml`, and the Git-ignored `.env`.
 - Database credentials are required from environment configuration; Docker's
@@ -65,12 +76,87 @@ Last reviewed: 2026-12-01.
 
 ## Planned work
 
-CV ingestion completes the source-text portion of candidate onboarding.
-Candidate-profile generation and review, target-role selection, and job-description
-processing are the next workflow milestones. Live tenant configuration and login
-testing, frontend and session integration, candidate listing, database readiness,
-and preparation workflows also remain planned. Follow the implementation order in
-`docs/architecture.md` when selecting the next milestone.
+Target-role selection and baseline evaluation come after profile onboarding.
+Full ESCO mapping, job-description processing, clustering, planning, and the
+dashboard remain planned. Follow the implementation order in
+[architecture](../docs/architecture.md#15-mvp-implementation-order).
+
+## Onboarding review — 2026-12-23
+
+- The verifier rejects comparison bounds and common denials of experience.
+  An unrelated line break ends a negated list. A separator can continue it.
+- The [profile worker](../docs/database.md#candidate-profile-persistence) allows
+  120 seconds per provider attempt within a 165-second lease. Malformed keys
+  fail before dispatch to OpenAI. A synthetic test covers a 100,000-character
+  CV with 50 skills. Live provider latency remains unmeasured.
+- The verifier rejects partial comma decimals, approximate durations and bounds
+  within experience phrases. It limits negation to connected skill lists and
+  recognizes compound terms such as "Machine Learning" before another skill.
+  Reordering mixed-case skills on confirmation preserves their CV evidence.
+- Follow-up checks exclude skills described as never used and experience ranges
+  separated by spaces or dashes. The provider request test checks the required
+  properties and closed object definitions in the generated schema.
+- CV uploads now have a 35-second inactivity limit and a separate 35-second
+  response deadline. Pasted CVs over 20,000 characters remain editable in full.
+  The review form shows field limits and blocks confirmation until invalid
+  entries are corrected. An unreadable API response offers a retry. All six
+  Chromium scenarios passed after a clean build.
+- Evidence checks now account for explicit negation and trailing duration
+  qualifiers even when the quoted passage leaves those words out.
+- The browser supports retrying failed CV and active profile loads, prevents
+  edits while submitting a CV, and preserves status updates during pagination.
+- The latest PostgreSQL run passed 382 tests. All seven service integration tests
+  passed separately. Coverage includes simultaneous draft completion, nullable historical
+  offsets, and skill evidence after unchanged confirmation.
+
+## Draft verification — 2026-12-22
+
+- Prompt `cv-profile-3` and schema `cv-profile-2` use the review field limits.
+  The verifier handles PDF line wrapping, preserves original excerpt offsets, and
+  omits claims with missing or ambiguous evidence. Malformed output and drafts
+  with no supported claims fail safely. Worker logs contain only diagnostic
+  categories. [Generation and recovery](../README.md#run-candidate-onboarding-locally)
+- The six disposable ingestion and profile integration cases passed with synthetic
+  inputs, including confirmation after a line-wrapped quote. The revised extractor
+  has not been tested with a live OpenAI request.
+
+## Onboarding review fixes — 2026-12-16
+
+- The extractor omits claims that lack a matching source phrase or explicit
+  experience duration. Historical snapshots retain their fields, and evidence
+  is checked against the CV before display. The provider request has a single
+  deadline around connection setup and the full response.
+- Tailwind styles the Next.js app. The upload route receives the complete
+  multipart request. Reauthentication opens in a separate tab and keeps the
+  review edits in the original tab.
+- The default Python suite passed 225 tests with 18 service-dependent skips.
+  The Docker PostgreSQL runner passed 237 tests, and the ingestion runner
+  passed all six remaining integration tests. Both runners applied the
+  migrations and cleaned up their services.
+- The locked npm install, production build, and Chromium tests passed. Browser
+  tests covered the 10 MiB local upload and both simulated Vercel configurations,
+  including the default 4 MiB limit. Live Auth0, OpenAI, and Vercel deployments
+  remain unverified.
+
+## Candidate profile onboarding validation — 2026-12-14
+
+- The default Python suite passed with 218 tests and 17 service-dependent skips.
+  The isolated service run passed all 235 tests against standalone PostgreSQL 16
+  with pgvector, Redis 7, and SeaweedFS 4.55. A fresh database applied all four
+  migrations. Tests exercised real HTTP and worker processes through pasted and
+  uploaded CVs, provider failure and retry, lost dispatch, lease fencing,
+  concurrent confirmation, corrections, and two-user isolation.
+- After Docker Desktop started, both disposable runners applied all migrations.
+  The PostgreSQL runner passed 230 tests and skipped the five tests that require
+  Redis and object storage. The ingestion runner passed all five, including
+  the profile workflow. Both runners removed their test containers, storage,
+  and networks.
+- `npm ci`, the Next.js production build, and the Chromium workflow passed.
+  The browser test used an encrypted synthetic Auth0 session and a loopback API
+  fixture for upload, retry, evidence review, stale recovery, and version history.
+  Live Auth0 login and OpenAI generation remain unverified.
+- Ruff, the advisor required-file check, offline migration SQL generation,
+  dependency validation, and whitespace checks passed.
 
 ## Durable CV ingestion validation — 2026-12-01
 
