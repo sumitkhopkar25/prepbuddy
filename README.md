@@ -937,6 +937,8 @@ See [docs/database.md](docs/database.md) for the schema organization and local s
 
 The finalized MVP architecture, technical stack, processing flows, and design decisions are
 recorded in [docs/architecture.md](docs/architecture.md).
+Implementation follows the accepted architecture unless a concrete blocker
+requires a documented exception. [Architecture conformance](docs/architecture.md#architecture-conformance)
 
 ## Backend API
 
@@ -1076,8 +1078,7 @@ codes `UNSUPPORTED_FORMAT`, `ENCRYPTED_DOCUMENT`, `STORAGE_UNAVAILABLE`,
 `PROCESSING_UNAVAILABLE`, or `PROCESSING_INTERRUPTED`.
 
 `SUCCEEDED` means extracted text is ready to retrieve. OCR, encrypted PDFs,
-legacy DOC, document downloads, deletion and restoration, profile generation,
-taxonomy mapping, target-role evaluation, and the frontend remain future work.
+legacy DOC, document downloads, and deletion and restoration remain future work.
 
 ### Run CV ingestion locally
 
@@ -1116,6 +1117,131 @@ Use `.venv/bin/python -m app.worker dispatch --once` to deliver one batch and re
 expired claims. The API commits work in PostgreSQL even during a Redis outage.
 The dispatcher redelivers unclaimed work when Redis returns. See the migration
 and original-file cleanup commands in [CV ingestion persistence](docs/database.md#cv-ingestion-persistence).
+
+### Candidate profile onboarding
+
+Create a candidate, submit or select a CV, and wait for its text to be ready.
+Authorize draft generation, then review the role, experience, skills, projects,
+domains, achievements, and seniority signals against CV excerpts. Confirm the
+reviewed fields to activate a new profile version. The current profile remains
+active during generation and review. Profile history includes drafts and earlier
+confirmed versions.
+
+These authenticated endpoints use the `/candidates/me` prefix.
+
+| Method and path | Result |
+| --- | --- |
+| `POST /cv/documents/{id}/profile-extractions` | Send `{"authorize_external_processing": true}`. Returns a run with HTTP 202 while pending or processing, and HTTP 200 when a repeat returns a terminal run. |
+| `GET /cv/documents/{id}/profile-extractions` | Latest run for the owned CV, or HTTP 404. |
+| `GET /profile-extractions/{id}` | Run status, safe failure code when failed, draft version ID after success, and whether a newer extractor revision is available. |
+| `POST /profile-extractions/{id}/retry` | Restart a failed run with its original extraction revision and authorization. Returns HTTP 202. |
+| `GET /profiles?limit=20&cursor={version}` | Newest-first version metadata. Use the returned `next_cursor` for the next page. |
+| `GET /profiles/active` | Active snapshot, or HTTP 404 if none exists. |
+| `GET /profiles/{id}` | Snapshot with editable `fields`, skill sources, verified evidence, and any confirmation reference. |
+| `POST /profiles/{draft_id}/confirm` | Send `fields` from the draft with any edits and `observed_active_version_id` from when review began, or null. Returns HTTP 201 and the confirmed snapshot. An exact replay returns HTTP 200 and that same version ID. |
+
+Missing and foreign resources return the same HTTP 404. An unready CV, an
+ineligible retry, a conflicting confirmation replay, or a stale observed active
+version returns HTTP 409. Invalid fields return a redacted HTTP 422. Experience
+years are a decimal string with at most one decimal place, or null. Evidence
+offsets are Unicode character indices into the extracted CV text with an
+exclusive end. Drafts and confirmation requests accept up to 50 skills and 20
+items for each other list field. History displays the fields stored in each version.
+See the [versioning and retry rules](docs/database.md#candidate-profile-persistence).
+
+#### Run candidate onboarding locally
+
+Start the [CV ingestion services](#run-cv-ingestion-locally) and apply all
+Alembic migrations. Configure the profile adapter in the root `.env` for the API
+and profile worker.
+
+```dotenv
+PROFILE_OPENAI_API_KEY=your-profile-processing-key
+PROFILE_OPENAI_MODEL=your-structured-output-model-id
+```
+
+The profile worker does not automatically use the project advisor's
+`OPENAI_API_KEY`. To reuse that key locally, set
+`PROFILE_OPENAI_API_KEY=${OPENAI_API_KEY}` below its definition in the root
+`.env`. Set `PROFILE_OPENAI_MODEL` to a model available to that key that supports
+Structured Outputs. Restart the API and profile worker when switching keys or models.
+Use a single-line key without spaces or control characters. The worker treats
+malformed keys as configuration errors and skips automatic retries.
+
+If **Generate draft** returns HTTP 503 immediately, check both profile settings
+before troubleshooting the queue. Run this from the repository root to verify
+that the extractor loads without printing credentials or contacting OpenAI.
+
+```bash
+.venv/bin/python -c 'from app.profiles.openai import get_extractor; get_extractor(); print("Profile settings loaded")'
+```
+
+Draft generation sends only the extracted CV text, up to 100,000 characters, to
+the OpenAI Responses API after explicit authorization. The request disables
+response storage and tool use. Each provider attempt has a 120-second deadline.
+Transient failures can trigger [up to three attempts](docs/database.md#candidate-profile-persistence),
+each of which may incur provider charges.
+
+The worker treats runs of whitespace, including PDF line breaks, as a single
+space when locating excerpts. It preserves line boundaries when checking whether
+a negation applies to a skill list. It saves the original text and character
+offsets only when a unique passage supports the claim.
+Missing or ambiguous quotes leave the affected claims out of the draft. A malformed
+response or a draft with no verified claims fails with `INVALID_OUTPUT`. The
+profile worker logs the failure category without the CV or model response.
+Years of experience require an explicitly stated matching duration. The API
+rejects input above the limit so the candidate can select a shorter CV.
+
+After an extractor update, restart the API and profile worker. Select the existing
+CV, authorize processing again, and choose **Generate with current extractor**.
+The new run uses the existing CV text and leaves the previous run in history.
+
+Run the additional profile worker alongside the shared dispatcher and CV worker.
+
+```bash
+.venv/bin/python -m app.worker profile-worker
+```
+
+The browser app uses Node 24, pinned in `web/.nvmrc`, and Tailwind CSS. Configure its separate
+[Auth0 browser client](docs/authentication.md#6-configure-the-nextjs-browser-app)
+and then run these commands from the repository root.
+
+```bash
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+The browser accepts PDF and DOCX files up to 10 MiB locally. Deployments with
+Vercel's default request-body limit cap browser uploads at 4 MiB to leave room for
+multipart overhead. The app detects Vercel through the `VERCEL` system environment
+variable. To offer 10 MiB uploads on Vercel, follow the
+[request body size requirements](https://vercel.com/docs/functions/limitations#request-body-size).
+
+1. Use a Pro or Enterprise project and enable Fluid compute.
+2. Set function memory to Performance (4 GB) for the Node.js runtime.
+3. Set `VERCEL_SUPPORT_LARGE_REQUEST_BODY=1` in each target environment and redeploy.
+
+Leave the flag unset until these requirements are met. The app uses the flag
+to select the upload limit and cannot detect the project's memory setting.
+
+Browser tests use a synthetic encrypted Auth0 session and a loopback API fixture.
+Run all commands from the repository root. After `npm --prefix web ci`, install
+Chromium once. On Linux and WSL, `--with-deps` installs the required system
+libraries and may prompt for your sudo password.
+
+```bash
+npm --prefix web exec -- playwright install --with-deps chromium
+```
+
+Build the web app and run the tests. Rebuild whenever the app changes.
+
+```bash
+npm --prefix web run build
+npm --prefix web run test:e2e
+```
+
+Target-role selection, full taxonomy mapping, and job-description processing are
+later milestones.
 
 ### Verify the backend
 

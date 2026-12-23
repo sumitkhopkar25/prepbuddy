@@ -19,6 +19,7 @@ import pytest
 import uvicorn
 from botocore.exceptions import BotoCoreError, ClientError
 from cryptography.hazmat.primitives.asymmetric import rsa
+from profile_fakes import fake_extractor
 from redis import Redis
 from sqlalchemy import create_engine, delete
 from sqlalchemy.orm import sessionmaker
@@ -44,6 +45,9 @@ def serve_api(public_keys: Path, listener_fd: int) -> None:
         return io.BytesIO(data)
 
     jwt.jwks_client.urllib.request.build_opener = lambda *_args: SimpleNamespace(open=fetch)
+    from app.profiles import routes
+
+    routes.get_extractor = fake_extractor
     uvicorn.run("app.main:app", fd=listener_fd, log_level="critical", access_log=False)
 
 

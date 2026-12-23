@@ -21,7 +21,7 @@ embeddings. The schema is implemented with SQLAlchemy 2.x and managed by Alembic
 | --- | --- |
 | Identity | `users`, `candidates`, `candidate_target_roles` |
 | Taxonomy | `taxonomy_occupations`, `taxonomy_skills`, `taxonomy_occupation_skills`, `skill_aliases` |
-| Source and provenance | `source_documents`, `cv_ingestion_jobs`, `extraction_runs`, `evidence_references`, `user_corrections` |
+| Source and provenance | `source_documents`, `cv_ingestion_jobs`, `extraction_runs`, `profile_extraction_jobs`, `evidence_references`, `user_corrections` |
 | Candidate profile | `candidate_profile_versions`, `candidate_skills` |
 | Job profiles | `job_descriptions`, `job_profile_versions`, profile detail tables |
 | Clustering | `clustering_runs`, `clusters`, `cluster_versions`, `cluster_memberships`, `cluster_skill_summaries` |
@@ -92,6 +92,41 @@ reading file contents. A completion requires the active generation, attempt,
 and lease. Expired claims share the three-attempt transient recovery policy.
 Explicit retry increments the generation and resets the attempt count. The
 document's status and final text commit with the corresponding job transition.
+
+## Candidate profile persistence
+
+Migration `20261214_0004` adds `profile_extraction_jobs`, nullable extraction
+revision and authorization metadata, and confirmation lineage. Existing extraction
+runs and versions are preserved. Apply it before deploying the updated API,
+dispatcher, and profile worker. The migration is forward-only because the new
+columns and table contain accepted jobs and confirmation history.
+
+A generation request commits the job, its run, and the explicit authorization
+timestamp together. A unique constraint on source document and revision makes
+concurrent requests idempotent. The revision is derived from the provider, model,
+prompt version, and schema version. The worker checks that revision before
+sending text. A request using a newer configured revision can create a separate run.
+
+The Redis ticket contains the run ID, generation, and attempt. PostgreSQL owns
+status and redelivery. A worker claims a 165-second lease and bounds the provider
+subprocess to 120 seconds, including connection setup and the full response.
+The remaining 45 seconds cover local work such as verifying evidence and saving
+the draft. A worker that stops mid-request may hold the lease until it expires.
+Expirations and transient provider failures share the
+three-attempt policy with five- and ten-second backoff. Explicit retry increments
+the generation. A completion requires a current generation, matching attempt, and
+valid lease. Successful runs commit the draft, skills, and references together.
+CV ingestion status is independent of profile retries.
+
+Draft allocation and confirmation serialize on the candidate row. Confirmation
+requires the observed active version and records a single confirmed snapshot per
+draft. A duplicate with the same validated request fields and observed version
+returns that snapshot even after replacement. Skill and evidence provenance follow
+unchanged claims. Corrections record old and new values on the new snapshot and
+mark new or changed skills as user-sourced. The partial unique index enforces one
+active snapshot per candidate. Historical fields are read without applying current
+draft limits. The reader checks stored excerpts against the source and omits
+evidence that fails current verification.
 
 ## Local setup
 
@@ -171,7 +206,7 @@ committed data through independent PostgreSQL sessions and removes its generated
 test users, candidates, and CV documents afterward.
 JWT signatures and claims use the production validator with generated RSA keys;
 only the Auth0 signing-key HTTP transport is replaced. This checks the implemented
-backend flow, not a real Auth0 browser login or a frontend (which is still planned).
+backend flow with synthetic identity. The browser has separate fixture-based coverage.
 Use [the live authentication procedure](authentication.md#5-sign-in-and-call-me-from-postman)
 for that external-provider check.
 
@@ -210,4 +245,7 @@ credentials and applies migrations to the disposable database. The opt-in tests
 start real API, dispatcher, and worker processes and use generated JWTs and
 synthetic files. They cover upload-to-text processing, two-user isolation,
 private originals, explicit retry, Redis connection loss, and worker lease
-recovery. Cleanup removes only the per-run containers, network, and storage.
+recovery. The profile suite also runs the real profile worker with a deterministic
+test extractor. It validates pasted and uploaded CVs through confirmation,
+correction provenance, queue recovery, and concurrent replay against committed
+database state. Cleanup removes only the per-run containers, network, and storage.

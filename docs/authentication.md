@@ -3,7 +3,7 @@
 PrepBuddy accepts Auth0 **user access tokens** for one configured tenant and API.
 `GET /me` validates the token and resolves/creates the local `users` row, returning
 `{"id": "<local UUID>", "subject": "<Auth0 user ID>"}`. Passwords stay with Auth0.
-The frontend login UI is still planned; use Postman for the first live test.
+Use Postman to test the API directly and the Next.js app to test browser login.
 
 ## 1. Create your Auth0 tenant
 
@@ -44,8 +44,8 @@ Use Auth0's signup screen to create a test account, or create one under
 **User Management → Users**. Start with email/password; social login can be enabled
 later. Create a second account when testing identity separation.
 
-This development application is separate from the eventual Next.js application,
-which will have its own SDK, application type, and callback/logout URLs.
+The Next.js app uses a separate Regular Web Application with its own callback
+and logout URLs.
 
 ## 4. Configure and start PrepBuddy
 
@@ -160,3 +160,48 @@ configured domain against existing accounts.
 - [Auth0 Authorization Code with PKCE](https://auth0.com/docs/get-started/authentication-and-authorization-flow/authorization-code-flow-with-pkce/call-your-api-using-the-authorization-code-flow-with-pkce)
 - [Postman OAuth 2.0 setup](https://learning.postman.com/docs/use/send-requests/authorization/oauth-20/)
 - [PyJWT verification and JWKS](https://pyjwt.readthedocs.io/en/stable/usage.html)
+
+
+## 6. Configure the Next.js browser app
+
+Create a separate **Regular Web Application** in the same Auth0 development
+tenant. Add `http://localhost:3000/auth/callback` to Allowed Callback URLs and
+`http://localhost:3000` to Allowed Logout URLs. Enable the connection containing
+your test user. Copy the application Client ID and Client Secret into
+`web/.env.local`.
+
+In Auth0, open **Applications → APIs → PrepBuddy API** and check that its
+Identifier matches `AUTH0_AUDIENCE`. Under **Settings → Application Access Policy**,
+check **User-Delegated Access**. For per-app authorization, open **Application
+Access**, find the web application by its Client ID, and select **Edit**.
+Set **User-Delegated Access** to **Authorized** and save. PrepBuddy requests
+no custom API scopes and needs no machine-to-machine grant for browser login.
+See [Auth0's API access policy guide](https://auth0.com/blog/developers-guide-api-access-policies-auth0/).
+
+If the callback reports that the client is not authorized to access the resource
+server, check this grant for the web application, even if Postman already works.
+After saving, start a fresh sign-in at `http://localhost:3000`.
+
+```dotenv
+APP_BASE_URL=http://localhost:3000
+PREPBUDDY_API_URL=http://127.0.0.1:8000
+AUTH0_DOMAIN=dev-example.eu.auth0.com
+AUTH0_CLIENT_ID=your-web-client-id
+AUTH0_CLIENT_SECRET=your-web-client-secret
+AUTH0_SECRET=your-random-32-byte-hex-secret
+AUTH0_AUDIENCE=https://api.prepbuddy.local
+```
+
+Generate `AUTH0_SECRET` locally with `openssl rand -hex 32`. The domain and
+audience must match the backend. Access the browser app using the configured
+origin. The Next.js SDK manages the encrypted, HTTP-only session and the
+same-origin API proxy forwards the access token server-side.
+See the [Auth0 Next.js SDK](https://github.com/auth0/nextjs-auth0).
+
+When a session needs reauthentication, the browser API returns HTTP 401. The
+review form links to sign-in in a separate tab. Return to the original tab to
+retry confirmation with the edits still in the form.
+
+Run the services in [candidate onboarding setup](../README.md#run-candidate-onboarding-locally),
+sign in, and use synthetic text to check draft generation and confirmation.
+Use a second development user to check that each sees only their own CVs and versions.

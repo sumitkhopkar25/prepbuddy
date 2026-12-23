@@ -1,4 +1,4 @@
-"""Entrypoints for CV dispatch, extraction workers, and orphan reconciliation."""
+"""Entrypoints for document and profile dispatch, workers, and orphan reconciliation."""
 
 import argparse
 import json
@@ -12,6 +12,9 @@ from app.ingestion.processing import process_cv
 from app.ingestion.queue import RedisCVQueue, dispatch_once
 from app.ingestion.settings import get_worker_settings
 from app.ingestion.storage import get_cv_storage, reconcile_orphans
+from app.profiles.jobs import process as process_profile
+from app.profiles.openai import get_extractor
+from app.profiles.queue import ProfileQueue, dispatch_profiles
 
 logger = logging.getLogger(__name__)
 
@@ -35,12 +38,13 @@ def _run_loop(action: Callable[[], object], interval: float) -> None:
             stop.wait(interval)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, load_extractor=get_extractor) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     dispatch = commands.add_parser("dispatch", help="Deliver due tickets and recover expired leases")
     dispatch.add_argument("--once", action="store_true")
     commands.add_parser("worker", help="Process CV tickets from Redis")
+    commands.add_parser("profile-worker", help="Process profile extraction tickets from Redis")
     reconcile = commands.add_parser("reconcile", help="Check one page for unreferenced originals")
     reconcile.add_argument("--cursor", help="Continue from the previous page")
     args = parser.parse_args(argv)
@@ -55,11 +59,30 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         settings = get_worker_settings()
-        queue = RedisCVQueue(settings.redis_url.get_secret_value())
+        redis_url = settings.redis_url.get_secret_value()
+        if args.command == "profile-worker":
+            profiles = ProfileQueue(redis_url)
+            try:
+                def extract_profile() -> None:
+                    ticket = profiles.receive()
+                    if ticket is not None:
+                        process_profile(SessionLocal, ticket, load_extractor)
+
+                _run_loop(extract_profile, interval=0)
+            finally:
+                profiles.close()
+            return 0
+
+        queue = RedisCVQueue(redis_url)
+        profiles = ProfileQueue(redis_url) if args.command == "dispatch" else None
         try:
             if args.command == "dispatch":
-                def deliver() -> int:
-                    return dispatch_once(SessionLocal, queue, settings.dispatch_redelivery_seconds)
+                def deliver() -> None:
+                    # Reserve both queues even if delivery for the first one fails.
+                    try:
+                        dispatch_once(SessionLocal, queue, settings.dispatch_redelivery_seconds)
+                    finally:
+                        dispatch_profiles(SessionLocal, profiles, settings.dispatch_redelivery_seconds)
 
                 if args.once:
                     deliver()
@@ -79,6 +102,8 @@ def main(argv: list[str] | None = None) -> int:
                 _run_loop(work, interval=0)
         finally:
             queue.close()
+            if profiles is not None:
+                profiles.close()
     except Exception:  # noqa: BLE001 - keep provider configuration out of CLI errors
         logger.error("CV worker command failed")
         return 1

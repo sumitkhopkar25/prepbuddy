@@ -92,7 +92,9 @@ def main(args: list[str] | None = None, *, ingestion: bool = False) -> int:
         if run([sys.executable, "-m", "alembic", "upgrade", "head"]).returncode:
             return 1
         print(f"Running tests with {services} enabled...", flush=True)
-        default_tests = ["-q", "tests/test_ingestion_integration.py"] if ingestion else ["-q"]
+        default_tests = ["-q"]
+        if ingestion:
+            default_tests.extend(("tests/test_ingestion_integration.py", "tests/test_profile_integration.py"))
         result_code = run([sys.executable, "-m", "pytest", *(args or default_tests)]).returncode
     except (OSError, ValueError):
         print("Test database setup failed; check Docker and its published port.")

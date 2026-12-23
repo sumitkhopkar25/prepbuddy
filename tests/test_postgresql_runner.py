@@ -81,7 +81,9 @@ def test_ingestion_runner_uses_generated_credentials_and_isolated_ports(monkeypa
     monkeypatch.setattr(runner.subprocess, "run", run)
     assert runner.main([], ingestion=True) == 0
     test_command, test_environment = next((cmd, env) for cmd, env in calls if "pytest" in cmd)
-    assert test_command[-1] == "tests/test_ingestion_integration.py"
+    assert test_command[-2:] == [
+        "tests/test_ingestion_integration.py", "tests/test_profile_integration.py",
+    ]
     assert test_environment["PREPBUDDY_TEST_INGESTION"] == "1"
     assert test_environment["CV_REDIS_URL"] == "redis://127.0.0.1:56379/0"
     assert test_environment["CV_S3_ENDPOINT_URL"] == "http://127.0.0.1:58333"

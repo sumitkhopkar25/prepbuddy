@@ -1,5 +1,35 @@
 # Architectural decisions
 
+## Profile verification and web deployment — 2026-12-16
+
+Anchor model claims to the quoted CV text and require explicit matching years
+of experience. Preserve historical field values and verify their evidence when
+reading them. Use a bounded subprocess for the provider call so DNS, connection,
+and response delays share one deadline. The revised prompt creates a new
+extraction revision that candidates can request with fresh authorization.
+[Profile workflow](../README.md#candidate-profile-onboarding)
+
+Use Tailwind with the existing Next.js app. Authenticate CV uploads in the
+same-origin route handler so the Next.js session proxy does not truncate
+multipart bodies. Vercel's default request-body limit requires a 4 MiB browser
+file limit with room for multipart overhead. Local and Vercel deployments with
+larger request bodies can accept 10 MiB. [Deployment model](../docs/architecture.md#14-deployment-model)
+
+## Candidate profile onboarding — 2026-12-14
+
+Use the existing profile, skill, extraction-run, evidence, and correction entities.
+Add a separate durable profile job and Redis key so source-text processing and
+model retries have independent states. Bind consent to a document and a versioned
+extractor configuration. Publish inactive drafts and require explicit, stale-checked
+confirmation of a separate immutable snapshot under the candidate lock.
+Use exact CV excerpts and character offsets for evidence. Apply Unicode skill label
+deduplication during review and defer ESCO mapping to the taxonomy milestone.
+Use a Next.js Auth0 server session for the onboarding workflow and a same-origin
+API proxy for authenticated backend calls.
+See the [API and setup](../README.md#candidate-profile-onboarding),
+[persistence design](../docs/database.md#candidate-profile-persistence), and
+[browser authentication](../docs/authentication.md#6-configure-the-nextjs-browser-app).
+
 ## Durable CV text ingestion — 2026-12-01
 
 Use one PostgreSQL job per CV and commit it together with source evidence.
