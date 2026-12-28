@@ -8,6 +8,7 @@ export function Navigation({ signedIn }: { signedIn: boolean }) {
         <nav aria-label="Main">
           <Link href="/">Onboarding</Link>
           <Link href="/profiles">Profiles</Link>
+          <Link href="/target-direction">Target direction</Link>
           <a href="/auth/logout">Sign out</a>
         </nav>
       )}

@@ -1,0 +1,80 @@
+{
+  "esco_version": "1.2.0",
+  "roles": [
+    {
+      "id": "f2b15a0e-e65a-438a-affb-29b9d50b77d1",
+      "esco_label": "software developer",
+      "label": "Backend Engineer",
+      "description": "Build APIs, model data and keep services reliable.",
+      "criteria": [
+        {"skill": "Python", "exercise": "Write a Python endpoint and test how it handles malformed requests."},
+        {"skill": "SQL", "exercise": "Write a SQL query for a slow endpoint and compare its query plan before and after indexing."},
+        {"skill": "REST APIs", "exercise": "Design retry handling for REST APIs and test a duplicate request."},
+        {"skill": "Docker", "exercise": "Package a service with Docker and verify that it starts with a clean database."}
+      ],
+      "titles": ["Backend Developer", "Back-end Developer", "Back-end Engineer"],
+      "years": 3,
+      "project": "Build a small API with a database and tests for a failed write."
+    },
+    {
+      "id": "c40a2919-48a9-40ea-b506-1f34f693496d",
+      "esco_label": "web developer",
+      "label": "Senior Full-Stack Engineer",
+      "description": "Own a web feature from its interface to its database.",
+      "criteria": [
+        {"skill": "TypeScript", "exercise": "Model loading, success and failure as TypeScript types for one feature."},
+        {"skill": "React", "exercise": "Build a React form and test validation, keyboard navigation and a failed submission."},
+        {"skill": "Node.js", "exercise": "Trace one Node.js request through the UI and server, including a timeout."},
+        {"skill": "SQL", "exercise": "Connect a paginated table to SQL and check what happens when two rows have the same sort key."}
+      ],
+      "titles": ["Full-Stack Developer", "Full Stack Engineer", "Full Stack Developer"],
+      "years": 5,
+      "project": "Ship a searchable web view and explain one trade-off between the API and the UI."
+    },
+    {
+      "id": "35553663-deab-4d9a-bf22-15c1625d28e8",
+      "esco_label": "artificial intelligence engineer",
+      "label": "AI Product Engineer",
+      "description": "Integrate models into a product and measure their quality.",
+      "criteria": [
+        {"skill": "Python", "exercise": "Write a Python script that compares model output with a small labelled test set."},
+        {"skill": "Machine Learning", "exercise": "Train a small machine learning classifier and explain two errors on held-out examples."},
+        {"skill": "RAG", "exercise": "Build a RAG example and check whether each answer cites a relevant passage."},
+        {"skill": "Model Evaluation", "exercise": "Design a model evaluation with five tricky inputs and define what a good answer must include."}
+      ],
+      "titles": ["AI Engineer", "Machine Learning Engineer", "ML Engineer"],
+      "years": 3,
+      "project": "Build a retrieval demo and document where it fails on a small evaluation set."
+    },
+    {
+      "id": "349ee6f6-c295-4c38-9b98-48765b55280e",
+      "esco_label": "cloud engineer",
+      "label": "Platform Engineer",
+      "description": "Automate infrastructure and help teams deploy software safely.",
+      "criteria": [
+        {"skill": "Linux", "exercise": "Diagnose a failing Linux service using logs, process status and file permissions."},
+        {"skill": "Docker", "exercise": "Build a Docker image for a small service and test its health check after a restart."},
+        {"skill": "Kubernetes", "exercise": "Roll out a change to Kubernetes and practise rolling it back after a failed health check."},
+        {"skill": "Terraform", "exercise": "Write a Terraform module and check that a second plan proposes no changes."}
+      ],
+      "titles": ["DevOps Engineer", "Site Reliability Engineer"],
+      "years": 3,
+      "project": "Deploy a container, simulate a failed release and document the rollback."
+    },
+    {
+      "id": "2079755f-d809-49e6-8037-4de6180e54c0",
+      "esco_label": "data engineer",
+      "label": "Data Engineer",
+      "description": "Design pipelines and make data reliable for analysis.",
+      "criteria": [
+        {"skill": "SQL", "exercise": "Write a SQL transformation that removes duplicate events and test a late arrival."},
+        {"skill": "Python", "exercise": "Write a Python import that reports malformed rows and can safely replay a batch."},
+        {"skill": "Spark", "exercise": "Use Spark to join two sample datasets and inspect how a skewed key affects the work."},
+        {"skill": "Airflow", "exercise": "Define an Airflow workflow and test how a failed task resumes without duplicating output."}
+      ],
+      "titles": ["Data Pipeline Engineer", "ETL Developer"],
+      "years": 3,
+      "project": "Build a repeatable data pipeline and test how it handles duplicate input."
+    }
+  ]
+}

@@ -1,19 +1,13 @@
-# Completed milestone summary
-
-CV-to-confirmed-profile onboarding is implemented. See [planned work](project-state.md#planned-work)
-for the next milestone.
-
-The [previous ingestion summary](history/2026-12-01-cv-ingestion/next-step-summary.md)
-covers CV upload and text extraction.
+# Next step summary
 
 ## What
 
-Candidates can turn an uploaded or pasted CV into a profile they can review, correct, and confirm.
+Let candidates choose target roles and get a baseline preparation roadmap from their confirmed profile before adding any job descriptions.
 
 ## Why
 
-Later job-fit recommendations need a reliable profile that reflects what the candidate actually knows and has done.
+A confirmed CV describes past experience, but candidates also need to know what to prepare for the roles they want.
 
 ## How
 
-PrepBuddy processes the CV in the background, shows the source for extracted details, and keeps the current profile until the candidate confirms a replacement.
+Compare the confirmed profile with a small role catalog, explain supported strengths and unknowns, and save the result until the profile or direction changes.

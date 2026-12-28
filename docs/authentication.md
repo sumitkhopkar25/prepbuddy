@@ -68,6 +68,7 @@ source .venv/bin/activate
 python -m pip install -e '.[dev]'
 docker compose up -d postgres
 alembic upgrade head
+python -m app.taxonomy.seed
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 

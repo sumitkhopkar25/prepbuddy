@@ -1,5 +1,27 @@
 # Architectural decisions
 
+## Target direction and demonstrated readiness — 2026-12-24
+
+The proposed workflow matches [MVP step 6](../docs/architecture.md#15-mvp-implementation-order)
+and the [five scoring areas](../docs/architecture.md#9-fit-evaluation). Use the
+confirmed snapshot and up to three locally selected occupations. This comparison
+is bounded deterministic work and runs synchronously. Slow document and model
+work stays with the existing workers. Choosing **Not sure yet** saves intent
+without inferring a target. The read-only priorities create no weekly plan.
+
+Use the [pinned ESCO subset](../docs/database.md#target-role-catalog) for
+occupation identity and version PrepBuddy's role criteria independently from
+the [scoring formula](../README.md#demonstrated-readiness). Keep interview
+performance unknown until it can be assessed. Show evidence coverage and the
+original 100-point scale.
+
+The existing fit table has one target per row, and deleting a target would
+cascade to its fits. Retain inactive targets, store a revision on the candidate
+and group fits with their roadmap under a unique set of input versions.
+Serialize generation, reads, direction changes and confirmation on the same
+owned candidate row. See [baseline persistence](../docs/database.md#target-direction-persistence)
+and the [API](../README.md#target-direction-and-baseline).
+
 ## Profile verification and web deployment — 2026-12-16
 
 Anchor model claims to the quoted CV text and require explicit matching years

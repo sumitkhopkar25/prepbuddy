@@ -11,10 +11,11 @@ from app.candidates.schemas import CandidateCreate
 from app.db.models import Candidate
 
 
-def get_candidate_for_user(session: Session, user_id: UUID) -> Candidate:
+def get_candidate_for_user(session: Session, user_id: UUID, *, lock: bool = False) -> Candidate:
     """Retrieve the owner's stored row, including retained soft-deleted candidates."""
     try:
-        candidate = session.scalar(select(Candidate).where(Candidate.user_id == user_id))
+        query = select(Candidate).where(Candidate.user_id == user_id)
+        candidate = session.scalar(query.with_for_update() if lock else query)
     except SQLAlchemyError:
         session.rollback()
         raise

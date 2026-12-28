@@ -25,7 +25,7 @@ embeddings. The schema is implemented with SQLAlchemy 2.x and managed by Alembic
 | Candidate profile | `candidate_profile_versions`, `candidate_skills` |
 | Job profiles | `job_descriptions`, `job_profile_versions`, profile detail tables |
 | Clustering | `clustering_runs`, `clusters`, `cluster_versions`, `cluster_memberships`, `cluster_skill_summaries` |
-| Evaluation | `fit_evaluations` |
+| Evaluation | `baseline_evaluations`, `fit_evaluations` |
 | Market signals | `market_signal_snapshots`, `market_signals` |
 | Planning | `prep_plans`, `prep_plan_versions`, `prep_tasks`, `plan_change_proposals` |
 
@@ -128,6 +128,65 @@ active snapshot per candidate. Historical fields are read without applying curre
 draft limits. The reader checks stored excerpts against the source and omits
 evidence that fails current verification.
 
+## Target role catalog
+
+This service uses the [ESCO classification](https://esco.ec.europa.eu/en) of
+the European Commission. The Commission's [reuse conditions](https://esco.ec.europa.eu/en/about-esco/faq)
+require acknowledgement and identification of adaptations. The [local catalog](../app/taxonomy/roles_v1.json)
+uses a subset of the English v1.2.0 classification. Only the occupation identifiers
+and preferred labels come from ESCO. PrepBuddy defines its display names, descriptions,
+skills, title matches, reference years, projects and exercises.
+
+| PrepBuddy direction | ESCO preferred label | Stable occupation ID |
+| --- | --- | --- |
+| Backend Engineer | software developer | [f2b15a0e-e65a-438a-affb-29b9d50b77d1](https://ec.europa.eu/esco/api/resource/occupation?language=en&uri=http%3A%2F%2Fdata.europa.eu%2Fesco%2Foccupation%2Ff2b15a0e-e65a-438a-affb-29b9d50b77d1&selectedVersion=v1.2.0) |
+| Senior Full-Stack Engineer | web developer | [c40a2919-48a9-40ea-b506-1f34f693496d](https://ec.europa.eu/esco/api/resource/occupation?language=en&uri=http%3A%2F%2Fdata.europa.eu%2Fesco%2Foccupation%2Fc40a2919-48a9-40ea-b506-1f34f693496d&selectedVersion=v1.2.0) |
+| AI Product Engineer | artificial intelligence engineer | [35553663-deab-4d9a-bf22-15c1625d28e8](https://ec.europa.eu/esco/api/resource/occupation?language=en&uri=http%3A%2F%2Fdata.europa.eu%2Fesco%2Foccupation%2F35553663-deab-4d9a-bf22-15c1625d28e8&selectedVersion=v1.2.0) |
+| Platform Engineer | cloud engineer | [349ee6f6-c295-4c38-9b98-48765b55280e](https://ec.europa.eu/esco/api/resource/occupation?language=en&uri=http%3A%2F%2Fdata.europa.eu%2Fesco%2Foccupation%2F349ee6f6-c295-4c38-9b98-48765b55280e&selectedVersion=v1.2.0) |
+| Data Engineer | data engineer | [2079755f-d809-49e6-8037-4de6180e54c0](https://ec.europa.eu/esco/api/resource/occupation?language=en&uri=http%3A%2F%2Fdata.europa.eu%2Fesco%2Foccupation%2F2079755f-d809-49e6-8037-4de6180e54c0&selectedVersion=v1.2.0) |
+
+The links query the [versioned Commission API](https://esco.ec.europa.eu/en/use-esco/use-esco-services-api/esco-web-service-api)
+with `selectedVersion=v1.2.0`. The external URI is
+`http://data.europa.eu/esco/occupation/{id}`. The user-facing ID is its UUID
+suffix. Internal UUIDs may differ across databases.
+
+After migration, run `.venv/bin/python -m app.taxonomy.seed` before serving the
+new routes. The offline installer validates the five roles and four distinct
+criteria per role, inserts missing ESCO occupations in one transaction and checks
+the preferred labels. Reruns preserve existing IDs and leave candidate records
+untouched. An invalid artifact or mismatched label fails installation. Requests
+fail with 503 for missing or inconsistent catalog data. Inspect the seeded
+occupations and installed artifact before retrying. No request seeds the database.
+
+## Target direction persistence
+
+Migration `20261224_0005` adds `direction_mode` and `direction_revision` to
+`candidates`. Existing candidates start unconfigured at revision 0. No earlier
+rows are deleted and no preferences are inferred from free text. Saving an
+explicit selection or undecided choice advances the revision only when the
+choice changes. Catalog order determines display order. Target rows in
+`candidate_target_roles` are linked by occupation and deactivated on removal.
+Deleting them would cascade to earlier fits.
+
+Reads and writes lock the authenticated candidate row before observing the
+direction and active profile. This uses the same transaction boundary as
+profile confirmation. A direction save succeeds if it uses the current revision
+or repeats the saved choice. Only a different choice submitted with a stale
+revision triggers a direction conflict. The read-only status endpoint never
+evaluates the profile. Preparing another draft leaves a baseline current.
+
+Each `baseline_evaluations` row records the roadmap and a unique combination of
+candidate, profile version, preference revision, catalog revision and scoring
+policy version. The catalog revision is the SHA-256 digest of the validated
+catalog JSON including ordered criteria. Change the policy version for scoring
+rule changes. The nullable `fit_evaluations.baseline_id` preserves previous fits
+and allows future job and cluster targets. Each baseline can have only one fit
+per target. Generation commits all fits and the roadmap together. Each fit
+retains its own version, numeric scores, role criteria, explanation, field
+references and provenance. The evidence pointers lead to the immutable profile
+without copying CV excerpts. Only a complete match on current inputs is returned
+as current. This migration is forward-only to retain the new history.
+
 ## Local setup
 
 Set `DATABASE_URL` in the project-root `.env` file (ignored by Git). For the
@@ -157,6 +216,7 @@ From the project root, start PostgreSQL and apply the migration:
 ```bash
 docker compose up -d postgres
 alembic upgrade head
+python -m app.taxonomy.seed
 ```
 
 The initial migration enables the `vector` extension. The configured embedding width is
@@ -186,7 +246,7 @@ The runner uses `compose.test.yaml` to start a uniquely named PostgreSQL 16 + pg
 container with a generated password, an automatically assigned loopback port, and
 temporary in-memory storage. It waits for readiness, supplies `DATABASE_URL` and
 `PREPBUDDY_TEST_DATABASE_URL` only to its child processes, applies `alembic upgrade
-head`, and runs the full pytest suite. It removes that run's container and network
+head`, loads the target catalog and runs the full pytest suite. It removes that run's container and network
 on completion or failure. It does not change `.env`, the development Compose
 service, or its database volume. Docker must remain available for cleanup; a
 cleanup failure is reported as a failed run. The first run may download the image.
@@ -201,7 +261,9 @@ Pass pytest arguments to select tests, for example:
 HTTP authentication, persistent local-user resolution, missing candidate state,
 candidate creation and retrieval, pasted CV intake, duplicate rejection under
 concurrent requests, uploaded CV and job persistence, concurrent claims and
-explicit retries, input validation, and two-user ownership isolation. It verifies
+explicit retries, input validation, and two-user ownership isolation. The baseline
+tests exercise competing preference writes, duplicate generation, a confirmation
+race, atomic rollback, input changes and migration preservation. The suite verifies
 committed data through independent PostgreSQL sessions and removes its generated
 test users, candidates, and CV documents afterward.
 JWT signatures and claims use the production validator with generated RSA keys;
@@ -219,6 +281,7 @@ administrator must install it first). Export its URL in your terminal:
 ```bash
 export PREPBUDDY_TEST_DATABASE_URL='postgresql+psycopg://TEST_USER:TEST_PASSWORD@127.0.0.1:5432/prepbuddy_test'
 DATABASE_URL="$PREPBUDDY_TEST_DATABASE_URL" .venv/bin/python -m alembic upgrade head
+DATABASE_URL="$PREPBUDDY_TEST_DATABASE_URL" .venv/bin/python -m app.taxonomy.seed
 DATABASE_URL="$PREPBUDDY_TEST_DATABASE_URL" .venv/bin/python -m pytest -q
 ```
 

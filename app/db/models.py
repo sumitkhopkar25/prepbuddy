@@ -72,10 +72,17 @@ class Candidate(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     name: Mapped[str | None] = mapped_column(String(200))
     current_role: Mapped[str | None] = mapped_column(String(200))
     experience_years: Mapped[Decimal | None] = mapped_column(Numeric(4, 1))
+    direction_mode: Mapped[str] = mapped_column(String(12), server_default="UNCONFIGURED")
+    direction_revision: Mapped[int] = mapped_column(Integer, server_default="0")
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
         UniqueConstraint("user_id"),
+        CheckConstraint(
+            "(direction_mode = 'UNCONFIGURED' AND direction_revision = 0) OR "
+            "(direction_mode IN ('SELECTED', 'UNDECIDED') AND direction_revision > 0)",
+            name="valid_direction",
+        ),
         CheckConstraint(
             "experience_years IS NULL OR experience_years >= 0",
             name="experience_years_non_negative",
@@ -662,9 +669,34 @@ class ClusterSkillSummary(Base, UUIDPrimaryKeyMixin):
     )
 
 
+class BaselineEvaluation(Base, UUIDPrimaryKeyMixin):
+    __tablename__ = "baseline_evaluations"
+
+    candidate_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"))
+    candidate_profile_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("candidate_profile_versions.id", ondelete="CASCADE")
+    )
+    direction_revision: Mapped[int] = mapped_column(Integer)
+    catalog_revision: Mapped[str] = mapped_column(String(64))
+    scoring_policy_version: Mapped[str] = mapped_column(String(50))
+    roadmap: Mapped[list] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint("direction_revision > 0", name="direction_revision_positive"),
+        UniqueConstraint(
+            "candidate_id", "candidate_profile_version_id", "direction_revision",
+            "catalog_revision", "scoring_policy_version", name="uq_baseline_inputs",
+        ),
+    )
+
+
 class FitEvaluation(Base, UUIDPrimaryKeyMixin):
     __tablename__ = "fit_evaluations"
 
+    baseline_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("baseline_evaluations.id", ondelete="CASCADE")
+    )
     candidate_profile_version_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("candidate_profile_versions.id", ondelete="CASCADE"),
@@ -702,6 +734,10 @@ class FitEvaluation(Base, UUIDPrimaryKeyMixin):
     )
 
     __table_args__ = (
+        UniqueConstraint("baseline_id", "candidate_target_role_id"),
+        CheckConstraint(
+            "baseline_id IS NULL OR candidate_target_role_id IS NOT NULL", name="baseline_target"
+        ),
         CheckConstraint(
             "((candidate_target_role_id IS NOT NULL)::integer + "
             "(cluster_version_id IS NOT NULL)::integer + "
