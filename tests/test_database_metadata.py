@@ -27,6 +27,7 @@ EXPECTED_TABLES = {
     "cluster_memberships",
     "cluster_skill_summaries",
     "fit_evaluations",
+    "baseline_evaluations",
     "market_signal_snapshots",
     "market_signals",
     "prep_plans",

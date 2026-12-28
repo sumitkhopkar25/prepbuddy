@@ -19,6 +19,7 @@ from app.ingestion.dependencies import (
 )
 from app.ingestion.schemas import CVDocumentDetail, CVDocumentPage, CVReceipt, CVSubmission
 from app.profiles.routes import router as profile_routes
+from app.target_roles.routes import router as target_routes
 
 User = Annotated[LocalUser, Depends(get_current_user)]
 
@@ -94,6 +95,7 @@ def create_app() -> FastAPI:
 
     application.include_router(cv_routes)
     application.include_router(profile_routes)
+    application.include_router(target_routes)
     return application
 
 

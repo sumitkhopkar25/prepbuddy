@@ -7,13 +7,14 @@ const id = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
 const owner = "/candidates/me";
 const routes = {
   GET: new RegExp(
-    `^${owner}(?:/cv/documents(?:/${id}(?:/profile-extractions)?)?|` +
-    `/profile-extractions/${id}|/profiles(?:/(?:active|${id}))?)?$`, "i",
+    `^(?:/taxonomy/target-roles|${owner}(?:/cv/documents(?:/${id}(?:/profile-extractions)?)?|` +
+    `/profile-extractions/${id}|/profiles(?:/(?:active|${id}))?|/target-direction|/baseline)?)$`, "i",
   ),
   POST: new RegExp(
     `^(?:/candidates|${owner}(?:/cv(?:/files|/documents/${id}/(?:retry|profile-extractions))?|` +
-    `/profile-extractions/${id}/retry|/profiles/${id}/confirm))$`, "i",
+    `/profile-extractions/${id}/retry|/profiles/${id}/confirm|/baseline))$`, "i",
   ),
+  PUT: /^\/candidates\/me\/target-direction$/,
 };
 const cache = { "Cache-Control": "private, no-store" };
 const requestLimit = 512 * 1024;
@@ -60,14 +61,14 @@ async function proxyApi(request: NextRequest, context: Context, method: keyof ty
   if (!routes[method].test(path)) return error(404, "Resource unavailable");
   try {
     if (!await auth0().getSession()) return error(401, "Sign in to continue");
-    if (method === "POST") {
+    if (method !== "GET") {
       const origin = process.env.APP_BASE_URL;
       if (!origin || request.headers.get("origin") !== new URL(origin).origin) {
         return error(403, "Request origin is invalid");
       }
     }
     const limit = path.endsWith("/cv/files") ? cvUploadLimit() + multipartOverheadBytes : requestLimit;
-    const body = method === "POST" ? await bodyWithinLimit(request, limit) : undefined;
+    const body = method === "GET" ? undefined : await bodyWithinLimit(request, limit);
     if (body === null) return error(413, "Request is too large");
     const result = await backend(
       path + request.nextUrl.search, method, body, request.headers.get("content-type") ?? undefined,
@@ -88,4 +89,8 @@ export function GET(request: NextRequest, context: Context) {
 
 export function POST(request: NextRequest, context: Context) {
   return proxyApi(request, context, "POST");
+}
+
+export function PUT(request: NextRequest, context: Context) {
+  return proxyApi(request, context, "PUT");
 }

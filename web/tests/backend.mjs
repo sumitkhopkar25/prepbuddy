@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { targetFixture } from "./target-fixture.mjs";
 
 const prefix = "/candidates/me";
 const docId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -43,10 +44,19 @@ createServer(async (request, response) => {
   const state = scenario;
   const { draft } = state;
   const chunks = [];
-  if (post) for await (const chunk of request) chunks.push(chunk);
-  const data = post && request.headers["content-type"]?.startsWith("application/json")
+  const write = post || request.method === "PUT";
+  if (write) for await (const chunk of request) chunks.push(chunk);
+  const data = write && request.headers["content-type"]?.startsWith("application/json")
     ? JSON.parse(Buffer.concat(chunks).toString()) : null;
 
+  if (path === "/replace-profile" && post) {
+    state.active = { ...draft, id: "ffffffff-ffff-4fff-8fff-ffffffffffff", version: 5,
+      is_active: true, is_user_confirmed: true, is_reviewable: false };
+    return send(200, {});
+  }
+  if (["/taxonomy/target-roles", `${prefix}/target-direction`, `${prefix}/baseline`].includes(path)) {
+    return targetFixture(state, path, request.method, data, send);
+  }
   if (path === "/candidates" && post) {
     state.candidate = true;
     return send(201, { id: "candidate" });

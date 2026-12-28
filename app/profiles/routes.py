@@ -1,18 +1,15 @@
 """Private CV-to-profile onboarding endpoints."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
-from starlette.exceptions import HTTPException as StarletteHTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from app.identity.dependencies import get_current_user
 from app.identity.service import LocalUser
+from app.private_route import PrivateRequestRoute
 from app.profiles import Conflict, NotFound
 from app.profiles.openai import get_extractor
 from app.profiles.schemas import (
@@ -24,39 +21,10 @@ from app.profiles.schemas import (
 )
 
 User = Annotated[LocalUser, Depends(get_current_user)]
-PRIVATE = {"Cache-Control": "private, no-store"}
-MAX_REQUEST_BYTES = 512 * 1024
 
 
-class PrivateProfileRoute(APIRoute):
-    def get_route_handler(self) -> Callable:
-        handler = super().get_route_handler()
-
-        async def route(request: Request) -> Response:
-            size = 0
-
-            async def receive():
-                nonlocal size
-                message = await request.receive()
-                size += len(message.get("body", b""))
-                if size > MAX_REQUEST_BYTES:
-                    raise HTTPException(413, "Profile request is too large")
-                return message
-
-            try:
-                response = await handler(Request(request.scope, receive))
-            except RequestValidationError:
-                return JSONResponse({"detail": "Invalid profile request"}, 422, headers=PRIVATE)
-            except StarletteHTTPException as error:
-                return JSONResponse(
-                    {"detail": error.detail},
-                    error.status_code,
-                    headers={**(error.headers or {}), **PRIVATE},
-                )
-            response.headers.update(PRIVATE)
-            return response
-
-        return route
+class PrivateProfileRoute(PrivateRequestRoute):
+    resource = "profile"
 
 
 @contextmanager

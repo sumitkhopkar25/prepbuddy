@@ -1,7 +1,7 @@
 # PrepBuddy architecture reference
 
 **Status:** Accepted for MVP  
-**Last updated:** 16 December 2026
+**Last updated:** 24 December 2026
 
 This document records the agreed technical design for PrepBuddy. It is the main reference for
 implementation decisions. Product behavior and examples remain in the project README, while
@@ -164,6 +164,11 @@ prepared. See [browser setup](authentication.md#6-configure-the-nextjs-browser-a
 Normalizes role and skill names using ESCO as the initial European taxonomy. ESCO is a foundation
 for naming and cold-start recommendations; it does not determine the user's final clusters.
 
+The [initial catalog](database.md#target-role-catalog) maps five PrepBuddy directions to
+ESCO occupation URIs. The application reads local data. Full taxonomy and skill mapping
+remain planned. The target roles module owns the candidate's selection, revision and
+explicit undecided state independently of CV versions.
+
 ### Clustering
 
 Calculates job similarity, runs clustering, creates cluster versions, and preserves manual user
@@ -173,6 +178,11 @@ membership decisions.
 
 Evaluates the candidate against a target role, individual job, or cluster using a versioned,
 deterministic scoring policy.
+
+Target evaluation is implemented for one to three selected directions. A request
+compares the active confirmed snapshot with bounded local criteria. It performs
+no model or external service call. The scoring module stores the results and
+suggested priorities in one transaction. Job and cluster fits remain planned.
 
 ### Market signals
 
@@ -236,8 +246,9 @@ is strong enough to propose a plan change. The LLM may then explain the result i
 Processing takes place in background jobs. The UI displays durable states such as `PENDING`,
 `PROCESSING`, `SUCCEEDED`, and `FAILED` and allows failed work to be retried safely.
 The CV API marks text ready with `SUCCEEDED`. Profile generation and activation
-have separate states. The target-role evaluation and baseline roadmap in step 8
-remain planned.
+have separate states. The candidate explicitly requests the comparison in step 8.
+Choosing to explore roles without selecting a target leaves scores unavailable.
+See the [direction and baseline API](../README.md#target-direction-and-baseline).
 
 ## 8. Dynamic clustering
 
@@ -288,6 +299,13 @@ Overall                     0–100
 The application distinguishes between a skill being absent, weakly evidenced, explicitly
 demonstrated, and demonstrated at the required depth. The scoring policy version is stored with
 every evaluation so older results retain their meaning after formulas change.
+
+The [first target policy](../README.md#demonstrated-readiness) reports evidence
+coverage and awards zero for unknowns. Interview performance cannot be assessed
+from the confirmed profile. A [baseline comparison](database.md#target-direction-persistence)
+captures the profile, direction revision, catalog revision and policy version.
+An input change requires explicit regeneration. Its roadmap is read-only and
+creates no weekly plan, locks or tasks.
 
 ## 10. Planning stages and stability
 

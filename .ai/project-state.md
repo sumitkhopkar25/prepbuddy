@@ -1,6 +1,6 @@
 # Project state
 
-Last reviewed: 2026-12-23.
+Last reviewed: 2026-12-24.
 
 ## Present in the repository
 
@@ -61,6 +61,12 @@ Last reviewed: 2026-12-23.
 - The Next.js and Tailwind app supports Auth0 server sessions, CV paste and upload, background
   status, draft and evidence review, corrections, confirmation, and version history.
   See the [browser setup](../docs/authentication.md#6-configure-the-nextjs-browser-app).
+- [Target direction and baseline](../README.md#target-direction-and-baseline) now
+  follow confirmation. The browser and five authenticated routes support a
+  revisioned choice of one to three roles or explicit exploration, deterministic
+  comparisons with evidence pointers, an ordered roadmap and stale-result refresh.
+  Migration `20261224_0005` groups historical fits. Run `python -m app.taxonomy.seed`
+  after migrating to install the [offline catalog](../docs/database.md#target-role-catalog).
 - Local service configuration uses `compose.yaml`, opt-in
   `compose.ingestion.yaml`, and the Git-ignored `.env`.
 - Database credentials are required from environment configuration; Docker's
@@ -76,10 +82,37 @@ Last reviewed: 2026-12-23.
 
 ## Planned work
 
-Target-role selection and baseline evaluation come after profile onboarding.
-Full ESCO mapping, job-description processing, clustering, planning, and the
-dashboard remain planned. Follow the implementation order in
+Job-description intake, job-profile extraction and individual fit come next.
+Full ESCO mapping, embeddings, clustering, market signals, versioned weekly
+plans and the dashboard remain planned. Follow the implementation order in
 [architecture](../docs/architecture.md#15-mvp-implementation-order).
+
+## Target direction validation — 2026-12-24
+
+- Verified all five occupation URIs and English labels against the Commission's
+  v1.2.0 API. The criteria, experience references and exercises are PrepBuddy's.
+  The profile supplies no interview assessment. See the [policy limits](../README.md#demonstrated-readiness).
+- The focused Python run passed 83 tests. The default suite passed 414 with 22
+  opt-in skips. An isolated PostgreSQL 16 instance with pgvector on a private
+  Unix socket passed 429 tests. A fresh upgrade, repeat catalog installation
+  and Alembic schema comparison passed.
+- With Docker Desktop running, `tools/test_postgresql.py` passed 429 tests and
+  skipped the seven service integration tests. `tools/test_ingestion.py` then
+  passed all seven with PostgreSQL, Redis and private SeaweedFS storage.
+  All 436 Python tests passed across the two runs. Both runners applied the
+  migrations, loaded the catalog and removed their disposable resources.
+  Two existing test-client deprecation warnings remain.
+- Real HTTP and PostgreSQL coverage includes two owners, input revisions,
+  confirmation and generation races, concurrent edits, rollback after a group
+  insert and migration preservation. The production web build and all 11
+  Chromium tests passed. Browser coverage includes two tabs saving successfully
+  when the first repeats the saved roles, and a warning when a different
+  selection uses an outdated revision. A separate local browser check exercised the Next.js
+  proxy, FastAPI and isolated database together with a synthetic identity and
+  confirmed profile. Live Auth0, hosted deployments and provider calls were
+  outside these checks.
+- Ruff, dependency validation, the local advisor file check and whitespace
+  checks passed. The existing proposal and summary were left in place.
 
 ## Onboarding review — 2026-12-23
 

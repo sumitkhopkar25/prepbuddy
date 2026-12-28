@@ -60,9 +60,9 @@ function failure(status: number, body: unknown) {
   );
 }
 
-export async function api<T>(path: string, data?: object): Promise<T> {
+export async function api<T>(path: string, data?: object, method: "POST" | "PUT" = "POST"): Promise<T> {
   const response = await fetch(root + path, data === undefined ? { cache: "no-store" } : {
-    method: "POST",
+    method,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
   });

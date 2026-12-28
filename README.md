@@ -996,8 +996,9 @@ credentials return HTTP 401 with `WWW-Authenticate: Bearer`; identity resolution
 failures return the existing generic 503. Candidate persistence/configuration
 failures return HTTP 503 with `{"detail": "Candidate service unavailable"}`.
 Retrieval includes the owned row as stored, including retained soft-deleted rows;
-deletion/restoration behavior remains planned. Candidate listing, broader resource
-authorization, and target-role selection also remain planned.
+deletion/restoration behavior remains planned. Candidate listing and job resource
+authorization also remain planned. See [target direction and baseline](#target-direction-and-baseline)
+for the next step after profile confirmation.
 
 ### CV ingestion
 
@@ -1240,8 +1241,95 @@ npm --prefix web run build
 npm --prefix web run test:e2e
 ```
 
-Target-role selection, full taxonomy mapping, and job-description processing are
-later milestones.
+### Target direction and baseline
+
+After confirming a profile, follow **Choose target roles** or open **Target direction**
+at `/target-direction`. Save one to three roles, then choose **Generate baseline**.
+Open a score area to inspect the supporting profile fields and unknowns. The
+roadmap suggests up to three priorities without creating or changing a weekly plan.
+Choose **Not sure yet** to explore the catalog without receiving scores.
+You can change your direction at any time. Confirming another profile keeps your
+choices and prompts you to refresh any earlier comparison.
+
+Before using these routes, apply the migrations and install the offline catalog
+from the repository root using the configured PostgreSQL database.
+
+```bash
+.venv/bin/python -m alembic upgrade head
+.venv/bin/python -m app.taxonomy.seed
+```
+
+The seed command is repeatable and touches only taxonomy data. This service uses
+the [ESCO classification](https://esco.ec.europa.eu/en) of the European Commission.
+PrepBuddy adapts five occupation identities from v1.2.0. PrepBuddy supplies the
+display names, examples, exercises and scoring criteria. See the [source mappings
+and installation checks](docs/database.md#target-role-catalog).
+
+All five routes require a Bearer access token. The four candidate routes derive
+ownership from the authenticated user. Responses are private and uncached.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /taxonomy/target-roles` | Returns `catalog_revision`, `esco_version` and `roles` with stable IDs, labels, descriptions, ESCO labels and focus skills. Works before candidate creation. |
+| `GET /candidates/me/target-direction` | Returns `mode`, `revision` and `roles` containing each selected ID and label. Starts at `UNCONFIGURED`, revision 0. |
+| `PUT /candidates/me/target-direction` | Replaces the selection and returns HTTP 200. Send `observed_revision`, `mode` and `role_ids`. Use `SELECTED` with 1–3 distinct catalog IDs or `UNDECIDED` with an empty list. Replaying a saved selection in any order keeps its revision. A different stale write returns 409. |
+| `GET /candidates/me/baseline` | Returns `status`, the saved `direction`, `active_profile_id`, `profile_version`, `catalog_revision`, `scoring_policy_version` and a nullable `result`. Reading never generates a comparison. |
+| `POST /candidates/me/baseline` | Send `observed_active_version_id` and `observed_direction_revision` from the last read. Returns the same shape with 201 for a new comparison or 200 on replay. Ineligible or changed inputs return 409. |
+
+For example, to select Backend Engineer on the first save, send this PUT body.
+
+```json
+{"observed_revision":0,"mode":"SELECTED","role_ids":["f2b15a0e-e65a-438a-affb-29b9d50b77d1"]}
+```
+
+Without a confirmed active profile the status is `NO_ACTIVE_PROFILE`. Otherwise
+`NO_DIRECTION` and `UNDECIDED` distinguish an untouched preference from an explicit
+choice to explore. For selected roles, `NOT_GENERATED` means the first comparison
+is available to generate. `STALE` means the saved inputs have changed. Only
+`CURRENT` includes a result ID, per-role comparisons and the ordered roadmap.
+After a conflict, read the current state and review any unsaved changes.
+
+**Testing edits in two tabs.** Start with Backend Engineer saved and click
+**Edit direction** in both tabs. Save the same selection in Tab 1, then switch
+to Data Engineer in Tab 2 and save. Both saves should succeed without a warning.
+Reload both tabs and verify that **Saved direction** shows Data Engineer.
+Expect a conflict warning only if Tab 2 submits a different selection using
+an older revision than the one currently saved. Its unsaved choices stay
+available for review.
+
+Missing or invalid credentials return 401 with the Bearer challenge. Missing
+candidates return 404. Invalid bodies, unsupported IDs and extra fields return
+a redacted 422. Requests over 512 KiB return 413. Persistence, configuration or
+catalog failures return a generic 503.
+
+#### Demonstrated readiness
+
+The [target-v1 policy](app/scoring/policy.py) scores only the active confirmed
+snapshot. A verified CV excerpt shows where a claim came from. An edit is
+user-supplied. Other confirmed fields have no verified excerpt. Coverage counts
+areas with at least one supporting field, even when evidence is partial. Unknowns
+earn zero points and do not imply inability. The score is a preparation aid and
+cannot estimate hiring probability.
+
+| Area | How points are earned |
+| --- | --- |
+| Skills, 40 | Each of four exact skill labels earns 4 for a confirmed listing, 6 with verified CV evidence, 8 with a verified delivery example as well, or 10 when that example also mentions testing, monitoring or benchmarking. These levels replace one another. |
+| Relevant experience, 20 | A matching current title allows total years as a proxy. Multiply 20 by years divided by the role reference, cap at 20 and round half up to whole points. The reference is five years for Senior Full-Stack Engineer and three for the other roles. Actual time in the role remains unknown. |
+| Seniority, 15 | A senior, lead, staff or principal title prefix earns 5. A seniority signal beginning with led, owned, mentored or managed earns 10 once. |
+| Project proof, 15 | A delivery example mentioning a focus skill earns 8, rising to 15 with a verified CV excerpt. |
+| Interview readiness, 10 | Always unknown and zero with the current profile fields. The maximum demonstrable total is 90/100. |
+
+The policy normalizes case, whitespace and Unicode for labels. Titles use
+the catalog's display name and explicit aliases after removing a seniority
+prefix. Delivery examples begin with built, implemented, deployed, developed,
+shipped or created. The matcher checks the first clause, permits an initial
+“I”, and excludes common negations. These English cues can miss other phrasing
+or misread context. Depth and experience are proxies for review.
+
+Each role contributes its largest point gap first. Remaining slots go to the
+largest other gaps, breaking ties in catalog and then score-area order. Skill
+exercises target the lowest-scoring skill in catalog order. Full taxonomy
+mapping, job intake, clustering and scheduled planning remain future work.
 
 ### Verify the backend
 
@@ -1249,6 +1337,8 @@ Run the identity and health tests with
 `python -m pytest -q tests/test_identity.py tests/test_health.py`.
 Run candidate creation and retrieval tests with
 `python -m pytest -q tests/test_candidates.py tests/test_candidate_retrieval.py`.
+Run direction and scoring tests with
+`python -m pytest -q tests/test_target_direction.py tests/test_baseline_evaluation.py`.
 Run the CV unit and HTTP tests with
 `python -m pytest -q tests/test_cv_ingestion.py tests/test_cv_files.py tests/test_cv_processing.py tests/test_cv_documents.py`.
 PostgreSQL service tests are opt-in through `PREPBUDDY_TEST_DATABASE_URL`, pointing

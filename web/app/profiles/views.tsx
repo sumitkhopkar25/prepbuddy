@@ -20,7 +20,7 @@ function Content({ profile }: { profile: Profile }) {
       {fieldNames.map((name) => {
         const value = profile.fields[name];
         return (
-          <div key={name}>
+          <div key={name} id={`profile-${name}`}>
             <dt>{labels[name]}</dt>
             <dd>{(Array.isArray(value) ? value.map(displayClaim).join(" · ") : displayClaim(value)) || "—"}</dd>
           </div>
@@ -240,7 +240,10 @@ export function Review({ id }: { id: string }) {
       setError(null);
       setLoadAttempt((attempt) => attempt + 1);
     }}>Try again</button>}
-    {saved && <p className="active-summary" role="status">Profile confirmed. <Link href="/profiles">View version history</Link></p>}
+    {saved && <p className="active-summary flex-wrap" role="status">
+      Profile confirmed. <Link href="/profiles">View version history</Link>
+      <Link href="/target-direction">Choose target roles</Link>
+    </p>}
     {snapshot === undefined && !error && <p role="status">Loading profile…</p>}
     {snapshot === null && <p>This profile is unavailable. <Link href="/">Return to onboarding</Link></p>}
     {snapshot?.confirmed_version_id && !saved && <p>

@@ -91,6 +91,8 @@ def main(args: list[str] | None = None, *, ingestion: bool = False) -> int:
         print("Applying migrations to the test database...", flush=True)
         if run([sys.executable, "-m", "alembic", "upgrade", "head"]).returncode:
             return 1
+        if run([sys.executable, "-m", "app.taxonomy.seed"]).returncode:
+            return 1
         print(f"Running tests with {services} enabled...", flush=True)
         default_tests = ["-q"]
         if ingestion:
